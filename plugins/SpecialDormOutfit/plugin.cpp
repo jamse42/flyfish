@@ -19,7 +19,7 @@
 namespace {
 using namespace cabbird::plugins;using namespace cabbird::plugins::automation;
 using cabbird::plugins::native::Object;using cabbird::sdk::Ok;using cabbird::sdk::Localizer;using Clock=std::chrono::steady_clock;
-constexpr bool kOwnershipLock=true;
+constexpr bool kOwnershipLock=false;
 constexpr bool kEquippedCostumeOnly=true;
 constexpr auto kWorld="Lens.Gameplay.Modules.Azur.AzurWorld";constexpr auto kTable="Azur.Gameplay.Table.";
 struct LookSettings{bool enabled{},skinTone{true},shoes{true},kimono{true};std::array<float,5> opacity{100,100,100,100,100};};
@@ -106,7 +106,7 @@ void DiscoverDormLooks(special_dorm::Runtime& r,Context& c){
  }
  std::sort(looks.begin(),looks.end(),[](const auto& a,const auto& b){return a.key<b.key;});c.dormLooks=std::move(looks);c.catalog.Write().looks=c.dormLooks;c.catalog.Publish();
 }
-bool Allowed(const Context& c,const std::string& key){return c.ownership.OwnedKey(key);}
+bool Allowed(const Context& c,const std::string& key){return !kOwnershipLock||c.ownership.OwnedKey(key);}
 std::vector<HeroRow> ReadSelected(special_dorm::Runtime& r,const Context& c,const Settings& settings){
  if(!settings.enabled)return {};std::map<int,int> selected;
  for(const auto& look:c.dormLooks){auto it=settings.looks.find(look.key);if(it!=settings.looks.end()&&it->second.enabled&&Allowed(c,look.key))selected.try_emplace(look.hero,look.unit);}
@@ -441,7 +441,7 @@ void PrepareUi(Context& c){
  c.categoryTitles={titles(c.text.Text("category.paid","Paid outfits"),"special-paid"),titles(c.text.Text("category.free.available","Free outfits"),"special-free")};
  c.globalTitles=titles(c.text.Text("global.title","Global settings"),"special-global");
  c.troubleshootingTitles=titles(c.text.Text("troubleshooting.title","Troubleshooting"),"special-troubleshooting");
- c.troubleshootingText=c.text.Text("troubleshooting.help","Apply exclusive dorm appearances to the original skin; use store appearances while wearing that appearance.\nThis plugin has paid and free sections. Ownership of the corresponding skin is required.\nIf models appear distorted or abnormal, disable the affected outfit and contact DC/@1yuz3._ in the Cabbird Discord server. Attach Cabbird\\logs\\cabbird-runtime.jsonl from the launcher directory and describe where and under what circumstances the issue occurred.");
+ c.troubleshootingText=c.text.Text("troubleshooting.help","Apply exclusive dorm appearances on any outfit; store appearances are available while wearing that appearance.\nIf models appear distorted or abnormal, disable the affected outfit and contact DC/@1yuz3._ in the Cabbird Discord server. Attach Cabbird\\logs\\cabbird-runtime.jsonl from the launcher directory and describe where and under what circumstances the issue occurred.");
  c.globalLabels={c.text.Text("action.apply","Apply / rebuild selected outfits"),c.text.Text("global.enabled","Enable special appearance and opacity"),c.text.Text("global.interfaces","Include character UI / PV models"),c.text.Text("global.inertia","Garment inertia and external motion")};
  const char* keys[]{"opacity.sleeves","opacity.coat","opacity.underwear","opacity.stockings","opacity.bra"};
  const char* labels[]{"Lace sleeves opacity","Outer outfit and decorations opacity","Underwear opacity","Stockings opacity","Bra opacity"};
@@ -485,4 +485,4 @@ CabbirdStatusV1 CABBIRD_CALL Start(void* raw)noexcept{try{auto& c=*static_cast<C
 CabbirdStatusV1 CABBIRD_CALL Stop(void* raw,std::uint32_t)noexcept{try{auto& c=*static_cast<Context*>(raw);c.running.store(false);if(c.uiRevision!=c.processedRevision&&!c.config.Queue(Json(c.settings)))return Status(CABBIRD_STATUS_V1_FAILED);bool saved=c.config.Stop();if(c.retarget.RequiresCleanup()||c.ownership.RequiresCleanup()||!saved)return Status(CABBIRD_STATUS_V1_FAILED);if(c.cleanup.id){auto status=c.lifecycle->unregister_stop_cleanup(c.lifecycle->user,c.cleanup);if(!Succeeded(status)&&status.code!=CABBIRD_STATUS_V1_NOT_FOUND)return status;c.cleanup={};}if(c.window.id){auto status=c.windows->release_window(c.windows->user,c.window);if(!Succeeded(status)&&status.code!=CABBIRD_STATUS_V1_NOT_FOUND)return status;c.window={};}return Ok();}catch(...){return Status(CABBIRD_STATUS_V1_FAILED);}}
 void CABBIRD_CALL Unload(void* raw)noexcept{try{delete static_cast<Context*>(raw);}catch(...){}}
 }
-CABBIRD_SDK_EXPORT CabbirdStatusV1 CABBIRD_CALL CabbirdPluginEntryV1(CabbirdPluginDescriptorV1* descriptor)noexcept{if(!descriptor||descriptor->struct_size<sizeof(*descriptor)||descriptor->api_major!=CABBIRD_PLUGIN_API_V1_MAJOR)return Status(CABBIRD_STATUS_V1_INVALID_ARGUMENT);*descriptor={sizeof(*descriptor),CABBIRD_PLUGIN_API_V1_MAJOR,CABBIRD_PLUGIN_API_V1_MINOR,cabbird::sdk::StringView("cabbird.special-dorm-outfit"),cabbird::sdk::StringView("Special Appearance & Opacity"),cabbird::sdk::StringView("Lazarites"),cabbird::sdk::StringView("1.2.1"),Load,Start,Stop,Unload,Update,Draw};return Ok();}
+CABBIRD_SDK_EXPORT CabbirdStatusV1 CABBIRD_CALL CabbirdPluginEntryV1(CabbirdPluginDescriptorV1* descriptor)noexcept{if(!descriptor||descriptor->struct_size<sizeof(*descriptor)||descriptor->api_major!=CABBIRD_PLUGIN_API_V1_MAJOR)return Status(CABBIRD_STATUS_V1_INVALID_ARGUMENT);*descriptor={sizeof(*descriptor),CABBIRD_PLUGIN_API_V1_MAJOR,CABBIRD_PLUGIN_API_V1_MINOR,cabbird::sdk::StringView("cabbird.special-dorm-outfit"),cabbird::sdk::StringView("Special Appearance & Opacity"),cabbird::sdk::StringView("Lazarites"),cabbird::sdk::StringView("1.2.2"),Load,Start,Stop,Unload,Update,Draw};return Ok();}

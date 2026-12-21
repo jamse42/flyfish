@@ -104,6 +104,12 @@ cabbird_add_plugin(HomeAutomation
     SHARED_ASSET plugins/shared/assets/names.json)
 target_link_libraries(HomeAutomation PRIVATE nlohmann_json::nlohmann_json)
 target_compile_options(HomeAutomation PRIVATE /utf-8)
+cabbird_add_plugin(DormOutfit
+    SOURCES plugins/DormOutfit/plugin.cpp
+    MANIFEST plugins/DormOutfit/manifest.json
+    PACKAGE_NAME DormOutfit)
+target_link_libraries(DormOutfit PRIVATE nlohmann_json::nlohmann_json)
+target_compile_options(DormOutfit PRIVATE /utf-8)
 cabbird_add_plugin(ModelSwap
     SOURCES plugins/ModelSwap/plugin.cpp
     MANIFEST plugins/ModelSwap/manifest.json
@@ -117,7 +123,6 @@ cabbird_add_plugin(SpecialDormOutfit
     PACKAGE_NAME SpecialAppearanceandOpacity)
 target_link_libraries(SpecialDormOutfit PRIVATE nlohmann_json::nlohmann_json)
 target_compile_options(SpecialDormOutfit PRIVATE /utf-8)
-# This source project contains only the ownership-restricted implementation.
 cabbird_add_plugin(PartsHide
     SOURCES plugins/PartsHide/plugin.cpp
     MANIFEST plugins/PartsHide/manifest.json
@@ -148,6 +153,15 @@ cabbird_add_plugin(CombatTools
     PACKAGE_NAME CombatTools)
 target_link_libraries(CombatTools PRIVATE nlohmann_json::nlohmann_json)
 target_compile_options(CombatTools PRIVATE /utf-8)
+
+cabbird_add_plugin(AppearanceTools
+    SOURCES plugins/AppearanceTools/plugin.cpp plugins/AppearanceTools/runtime.cpp
+        plugins/AppearanceTools/world.cpp plugins/AppearanceTools/world_dorm.cpp
+        plugins/AppearanceTools/world_wardrobe.cpp
+    MANIFEST plugins/AppearanceTools/manifest.json
+    PACKAGE_NAME AppearanceTools)
+target_link_libraries(AppearanceTools PRIVATE nlohmann_json::nlohmann_json)
+target_compile_options(AppearanceTools PRIVATE /utf-8)
 
 cabbird_add_plugin(ExplorationTools
     SOURCES plugins/ExplorationTools/plugin.cpp
