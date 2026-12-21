@@ -8,9 +8,20 @@ Agent 请在会话开始时手动引用本文件。它是仓库唯一的自动�
 在修改源码、构建、Profile、部署或发布资料前，先阅读本文件。它补充产品文档，不能覆盖
 更高优先级的平台指令或用户请求。
 
+## 本 fork 仓库维护（强制）
+
+本仓库是 `jamse42/flyfish`（上游为 `CabbirdAP/Cabbird`）的维护型 fork，不是上游的展示副本。
+后续合并上游、修改外观插件策略、调整启动器更新检查或发布版本前，必须先阅读
+[`docs/fork-maintenance.md`](docs/fork-maintenance.md)，并以该文档作为本仓库维护的主要依据；
+任何 fork 专属行为变化必须在同一提交更新该文档。
+
+- 根目录 `README.md` 在本 fork 中有意删除，合并上游时保持删除，不要恢复。
+- 外观相关插件（`AppearanceTools`、`DormOutfit`、`SpecialDormOutfit`）的解除限制口径、上游冲突热点、
+  启动器更新仓库指向和正式发布流程，统一记录在 `docs/fork-maintenance.md`。
+
 ## 信息来源
 
-- `README.md`：项目概览、已支持能力与快速上手。
+- `docs/fork-maintenance.md`：本 fork 维护指南、上游合并、fork 专属改动与发布流程（根目录 `README.md` 已删除）。
 - `docs/user-guide/`：面向使用者的安装、配置、内建插件与诊断文档。
 - `docs/developer-guide/`：从源码构建、架构概览、插件开发与贡献流程。
 - `docs/api-reference/`：完整的纯 C ABI v1 契约。
@@ -209,3 +220,4 @@ ABI/线程/回调最外层 `catch (...)`、Dispatcher 锁外销毁 callback 等�
 | Unity / IL2CPP 兼容 | `src/game/unity/`、`src/game/azur/`、`src/mem/`、`profiles/` |
 | 渲染与 UI | `src/render/dx11/`、`src/ui/` |
 | 验证与发布门禁 | `CMakeLists.txt`、`.agents/tooling.md` |
+| 本 fork 维护与上游合并 | `docs/fork-maintenance.md` |
