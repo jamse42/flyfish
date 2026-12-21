@@ -13,9 +13,9 @@ namespace cabbird::launcher {
 // The repository that publishes this launcher, and the asset its runtime ZIP is published as.
 // Both are release data rather than translation: a translated repository name would point at a
 // release that does not exist.
-inline constexpr std::string_view kReleaseRepository{"CabbirdAP/Cabbird"};
+inline constexpr std::string_view kReleaseRepository{"jamse42/flyfish"};
 inline constexpr std::string_view kReleasePageUrl{
-    "https://github.com/CabbirdAP/Cabbird/releases/latest"};
+    "https://github.com/jamse42/flyfish/releases/latest"};
 inline constexpr std::string_view kReleaseRuntimeAssetSuffix{"-runtime.zip"};
 inline constexpr std::wstring_view kLauncherExecutableName{L"CabbirdLauncher.exe"};
 // Used only when the release notes do not publish a share link for that provider.
