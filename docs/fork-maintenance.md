@@ -90,6 +90,15 @@
 - `docs/user-guide/built-in-plugins.md` 是外观插件用户文档的维护位置。
 - 本文档 `docs/fork-maintenance.md` 是 fork 维护、合并上游和发布的主要入口。
 
+### 4. 新增 EggChestHud 内建插件
+
+- `plugins/EggChestHud/` 从上游 `plugins/EggHud/` 复制扩展，插件 ID `cabbird.egg-chest-hud`，当前版本 `1.0.0`。与 EggHud 可同时加载，但会重复标记奇波蛋，建议二选一。
+- 功能：沿用 EggHud 的野外奇波蛋标记；新增每日刷新宝箱标记，只读取地图动态刷新列表 `GetObjectsIdByTypeFromRebornPos` 中的 `Chest`、`ChestWooden`、`ChestSilver`、`ChestIron`、`ChestGold`、`ChestEnemies`，排除 `PuzzleChestItem`。每条要求 `GetServerData` 记录 `active && !complete`，位置来自 `GetDynamicData` 的 `pos`（`bornPosition` 优先），不缓存完成状态。
+- 共享扩展：`include/cabbird/plugin_support/world_hud.hpp` 增加可选的 `Step`、配置控件和 `initialHeight` 钩子，以及 `Mark.chest/type`、`Projected.chest`、`Display.eggs/dailyChests` 和宝箱绘制；EggHud、CaptureBook 保持原路径。
+- `cmake/CabbirdBuiltinPlugins.cmake` 在 EggHud 之后登记 `EggChestHud` target。
+- `docs/user-guide/built-in-plugins.md` 已增加表格行、配置文件行和功能说明。
+- 上游合并时保留本插件与共享头扩展；若上游修改 `world_hud.hpp`，按新接口适配并确认 EggHud、CaptureBook、EggChestHud 三个插件仍可编译。
+
 ## 合并上游流程
 
 不要通过 GitHub 网页的 **Sync fork** 直接处理已经分叉且有冲突的分支；不要点击 **Discard commits** 或执行强制同步，避免丢掉 fork 提交。
@@ -113,13 +122,15 @@ git status --short
 | 文件/目录 | 冲突时的处理口径 |
 | --- | --- |
 | `README.md` | 上游可能修改该文件，本 fork 已删除；解决 modify/delete 时保持删除：`git rm -f README.md`。不要恢复根 README。 |
-| `cmake/CabbirdBuiltinPlugins.cmake` | 保留 `AppearanceTools` 与 `DormOutfit` 的 `cabbird_add_plugin(...)` 目标及其库/编译选项；合并上游对其他插件的新增或修改。 |
+| `cmake/CabbirdBuiltinPlugins.cmake` | 保留 `AppearanceTools`、`DormOutfit` 与 `EggChestHud` 的 `cabbird_add_plugin(...)` 目标及其库/编译选项；合并上游对其他插件的新增或修改。 |
+| `plugins/EggChestHud/` | 保留新增插件；上游修改 `EggHud` 时不要用上游版本覆盖，按需把蛋扫描修复同步到本插件。 |
 | `cmake/RemoveRetiredPluginPackages.cmake` | 保留 `SpecialDormOutfit SpecialOutfit` 清理项，但不要把 `DormOutfit`、`AppearanceTools` 加回；上游新增的其他退役包清理项按需保留。 |
 | `src/plugin/plugin_load_policy.cpp` | 保持 `cabbird.dorm-outfit`、`cabbird.appearance-tools` 不被拒绝，`cabbird.special-dorm-outfit` 无最低版本限制；保留上游对 CombatTools / DamageReplay 等非外观插件的限制。若上游重构了该文件，按行为意图重写，不要照抄旧行。 |
 | `plugins/SpecialDormOutfit/plugin.cpp` | 保持 `kOwnershipLock=false`、`Allowed` 的 `!kOwnershipLock || ...` 逻辑和 `kEquippedCostumeOnly=true`；若上游改动了 ownership API，按新的 ownership_support 接口适配并保留开关语义。 |
 | `plugins/SpecialDormOutfit/manifest.json`、`plugin.cpp` descriptor、`NOTICE`、`README.md` | 修改插件内容时版本保持一致；当前已发布版本为 `1.2.2`。同步更新 README、locales，并运行 i18n / profile 检查。 |
 | `plugins/SpecialDormOutfit/locales/zh-CN.json`、`zh-TW.json` | 保持疑难排解文案不含拥有门槛；禁止中文句号 `。`；不要留下与英文回退不一致的占位符。 |
 | `plugins/AppearanceTools/` | 保留恢复后的全部文件和 `profile/compatibility.profile.json`；上游 SDK/ABI 变化导致编译失败时修复兼容性，不要直接删除插件。 |
+| `include/cabbird/plugin_support/world_hud.hpp` | 保留 `EggChestHud` 使用的可选钩子（`Step`、`DrawSettings`、`AddSchema`/`LoadSettings`/`SaveSettings`、`initialHeight`）和宝箱字段/绘制；合并后确认 EggHud、CaptureBook、EggChestHud 三个插件都能编译。 |
 | `include/cabbird/launcher/release_update.hpp` | 保持 `kReleaseRepository=jamse42/flyfish` 和 `kReleasePageUrl` 指向 fork；如果上游新增更新逻辑，确保查找、页面地址和资产 URL 校验仍指向 fork。 |
 | `docs/user-guide/built-in-plugins.md` | 保留 Appearance Tools 行/说明、SpecialDormOutfit 无拥有门槛描述和非外观旧插件限制；合并上游新增的文档段落。 |
 

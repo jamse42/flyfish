@@ -12,6 +12,7 @@
 | Player Coordinates | `cabbird.player-coords` | Cabbird | 读取玩家坐标、持续或手动刷新 |
 | 状态条（Status Bar） | `b1ank.status-bar` | b1ank | 玻璃状态条、帧率与 1% Low、时间及 CPU/GPU/内存指标 |
 | 野外奇波蛋（Wild Egg HUD） | `cabbird.egg-hud` | CarolBicsi | 标出当前地图的有效奇波蛋，区分地图记录与现场实物 |
+| 野外奇波蛋与每日宝箱（Wild Egg & Daily Chest HUD） | `cabbird.egg-chest-hud` | CarolBicsi | 标出当前地图的有效奇波蛋和活跃的每日刷新宝箱，显示种类与距离 |
 | 帧率解锁（FPS Unlock） | `uiharu.fps-unlock` | Uiharu | 调整前台帧率，失焦或最小化时可单独限帧 |
 | Player Teleport | `cabbird.player-teleport` | Cabbird | 坐标、地图光标、任务追踪、标记点与自定义点位传送 |
 | FakeUID | `cabbird.fake-uid` | Cabbird | 替换本地 UID 水印文本 |
@@ -115,6 +116,7 @@
 | Player Coordinates | `config-player-coordinates-settings.json` |
 | 状态条（Status Bar） | `config-status-bar-settings.json` |
 | 野外奇波蛋（Wild Egg HUD） | `config-cabbird.egg-hud.json` |
+| 野外奇波蛋与每日宝箱（Wild Egg & Daily Chest HUD） | `config-cabbird.egg-chest-hud.json` |
 | 帧率解锁（FPS Unlock） | `config-fps-unlock-settings.json` |
 | Player Teleport | `config-player-teleport-settings.json` |
 | FakeUID | `config-fake-uid-settings-v1.json` |
@@ -259,6 +261,16 @@ Lua 清单列出 `Lua/<架构>/src/` 下的 `.lua.bytes` 模块及其模块名�
 距离数字从品质 1 到 6 依次为白、绿、浅蓝、淡紫、金橙和珊瑚红。灰色表示无法确认品质。紫色描边表示名称带有特殊前缀，拾取前无法据此确认个体资质。图标优先显示能唯一匹配的头像，其次为属性蛋图标和通用蛋图标。
 
 需要排查漏标时，在「野外奇波蛋」勾选「记录扫描结果」。日志中的 `records` 是地图有效记录数，`loaded_eggs` 是现场可见数，`in_range` 是距离筛选后的数量，`displayed` 是本轮成功投影的数量，`previous_frame_icons` 是上一帧实际绘制成功的图标数。
+
+## 野外奇波蛋与每日宝箱（Egg Chest HUD）
+
+在「野外奇波蛋」的基础上，同时标出当前地图上活跃的每日刷新宝箱。窗口内可以分别关闭「显示野外奇波蛋」和「显示每日宝箱」。
+
+每日宝箱只统计动态刷新列表中的普通、木、银、铁、金和镇守宝箱，不含解谜宝箱和静态永久宝箱。每条目标要求服务端记录为活跃且未完成；拾取后或刷新结束后自动消失，次日刷新重新出现。宝箱距离前带「约」，表示位置来自地图刷新记录，不是现场单位位置。
+
+宝箱按种类使用不同颜色和方形标记；范围、标记字号、头像/蛋图标开关与「野外奇波蛋」一致。日志中的 `eggs` 是地图蛋标记数，`daily_ids` 是动态宝箱候选数，`daily_chests` 是当前活跃宝箱数，`in_range` 和 `displayed` 分别是范围内和本轮成功投影的标记数。
+
+排查时勾选「记录扫描结果」。与「野外奇波蛋」同时启用会重复显示蛋标记，建议只保留一个。
 
 ## Player Coordinates
 

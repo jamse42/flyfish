@@ -360,6 +360,13 @@ cabbird_add_plugin(EggHud
 target_link_libraries(EggHud PRIVATE nlohmann_json::nlohmann_json)
 target_compile_options(EggHud PRIVATE /utf-8)
 
+cabbird_add_plugin(EggChestHud
+    SOURCES plugins/EggChestHud/plugin.cpp
+    MANIFEST plugins/EggChestHud/manifest.json
+    PACKAGE_NAME EggChestHud)
+target_link_libraries(EggChestHud PRIVATE nlohmann_json::nlohmann_json)
+target_compile_options(EggChestHud PRIVATE /utf-8)
+
 cabbird_add_plugin(KiboEggScanner
     SOURCES plugins/KiboEggScanner/plugin.cpp
     MANIFEST plugins/KiboEggScanner/manifest.json

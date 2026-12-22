@@ -22,6 +22,8 @@ struct Mark {
     std::string icon;
     int captionMetres{-1};
     std::string caption;
+    bool chest{};
+    int type{};
 };
 
 struct Candidate { double square; Mark* mark; };
@@ -92,7 +94,7 @@ struct Projected {
     Point viewport;
     std::string caption;
     std::uint32_t ink{};
-    bool special{}, egg{};
+    bool special{}, egg{}, chest{};
     HudIcon icon;
     std::int32_t labelId{};
 };
@@ -103,6 +105,7 @@ struct Display {
     std::size_t inRange{};
     bool partial{};
     std::size_t visibleEggs{};
+    std::size_t eggs{}, dailyChests{};
 };
 
 struct Scan {
@@ -197,6 +200,16 @@ inline void DrawEgg(const CabbirdUiServiceV1& ui, float x, float y, std::uint32_
         ui.overlay_line(ui.user, x + outline[i - 1][0], y + outline[i - 1][1], x + outline[i][0], y + outline[i][1], ink, 1.5f);
 }
 
+inline void DrawChest(const CabbirdUiServiceV1& ui, float x, float y, std::uint32_t ink) {
+    constexpr float w = 5.f, h = 4.f;
+    ui.overlay_line(ui.user, x - w, y - h, x + w, y - h, ink, 1.5f);
+    ui.overlay_line(ui.user, x + w, y - h, x + w, y + h, ink, 1.5f);
+    ui.overlay_line(ui.user, x + w, y + h, x - w, y + h, ink, 1.5f);
+    ui.overlay_line(ui.user, x - w, y + h, x - w, y - h, ink, 1.5f);
+    ui.overlay_line(ui.user, x - w, y - h * 0.15f, x + w, y - h * 0.15f, ink, 1.f);
+    ui.overlay_line(ui.user, x, y - h * 0.15f, x, y + h, ink, 1.f);
+}
+
 struct MarkerLayout {
     struct Size {
         std::string caption;
@@ -244,7 +257,7 @@ inline std::size_t DrawMarkers(const CabbirdUiServiceV1& ui, const CabbirdTextur
         } else {
             dy += (row.egg ? -22.f : 24.f) * scale * inside;
         }
-        const float font = std::round(15 * scale * (row.egg ? fontPercent / 100.f : 1.f));
+        const float font = std::round(15 * scale * (row.egg || row.chest ? fontPercent / 100.f : 1.f));
         auto& size = layout.sizes[occupied.size()];
         // Different eggs can share a distance label. A reused row must not
         // inherit its predecessor's side when the order or font changes.
@@ -318,6 +331,8 @@ inline std::size_t DrawMarkers(const CabbirdUiServiceV1& ui, const CabbirdTextur
             layout.portraits.push_back({occupied.size() - 1, x, y});
         else if (row.egg)
             DrawEgg(ui, x, y, row.ink);
+        else if (row.chest)
+            DrawChest(ui, x, y, row.ink);
         else
             ui.overlay_circle(ui.user, x, y, 4 * scale, row.ink, 2);
         if (arrow) {
@@ -344,6 +359,8 @@ inline std::size_t DrawMarkers(const CabbirdUiServiceV1& ui, const CabbirdTextur
             ++iconsDrawn;
         else if (row.egg)
             DrawEgg(ui, x, y, row.ink);
+        else if (row.chest)
+            DrawChest(ui, x, y, row.ink);
         else
             ui.overlay_circle(ui.user, x, y, 4 * scale, row.ink, 2);
     }
@@ -469,7 +486,13 @@ struct Plugin {
             if constexpr (requires { c.scanner.Prepare(r); }) {
                 if (!c.scanner.Prepare(r)) return sdk::Ok();
             }
-            const auto completed = Step(r, scene, c.scan, c.scanner, now);
+            const auto completed = [&]() {
+                if constexpr (requires { c.scanner.Step(r, scene, c.scan, now); }) {
+                    return c.scanner.Step(r, scene, c.scan, now);
+                } else {
+                    return Step(r, scene, c.scan, c.scanner, now);
+                }
+            }();
             if constexpr (!Scanner::uniqueSpecies) {
                 if (completed && c.mapWarning != c.scan.mapError) {
                     c.mapWarning = c.scan.mapError;
@@ -493,9 +516,13 @@ struct Plugin {
             const auto range = static_cast<double>(c.range.load());
             auto display = std::make_shared<Display>();
             display->records = c.scan.ready.size();
-            if constexpr (!Scanner::uniqueSpecies) display->visibleEggs = c.scanner.VisibleCount();
+            if constexpr (!Scanner::uniqueSpecies) {
+                display->visibleEggs = c.scanner.VisibleCount();
+                for (const auto& mark : c.scan.ready)
+                    (mark.chest ? display->dailyChests : display->eggs) += 1;
+            }
             auto& next = display->rows;
-            const auto& candidates = c.scan.selection.Get<Scanner::uniqueSpecies>(c.scan.ready, p.position, range);
+            const auto& candidates = c.scan.selection.template Get<Scanner::uniqueSpecies>(c.scan.ready, p.position, range);
             display->inRange = candidates.size();
             const auto visible = Scanner::uniqueSpecies && c.nearest.load() ?
                 std::min<std::size_t>(8, candidates.size()) : candidates.size();
@@ -509,7 +536,7 @@ struct Plugin {
                 if (!std::isfinite(view.x) || !std::isfinite(view.y) || !std::isfinite(view.z)) continue;
                 auto icon = portraits ? c.icons.Find(mark->icon, now) : HudIcon{};
                 if constexpr (!Scanner::uniqueSpecies) {
-                    if (portraits && !icon.handle.id)
+                    if (portraits && !icon.handle.id && !mark->chest)
                         icon = c.icons.Find("UI/Icon/MapNode/tex_icon_mapnode_kiboegg.png", now);
                 }
                 const auto metres = static_cast<int>(std::sqrt(square) + 0.5);
@@ -518,7 +545,7 @@ struct Plugin {
                     mark->captionMetres = metres;
                 }
                 next.push_back({view, mark->caption, Scanner::Color(*mark),
-                    mark->special, !Scanner::uniqueSpecies, icon, mark->id});
+                    mark->special, !Scanner::uniqueSpecies && !mark->chest, mark->chest, icon, mark->id});
                 if (debug && completed) {
                     paths += !mark->icon.empty();
                     uploaded += icon.handle.id != 0;
@@ -623,10 +650,13 @@ struct Plugin {
                 limitChanged = c.ui->checkbox(c.ui->user, StringView(Scanner::NearestLabel(c.text)), &c.nearestSetting) != 0;
             const bool portraitChanged = c.textures && c.ui->checkbox(c.ui->user,
                 StringView(Scanner::IconLabel(c.text)), &c.portraitSetting);
+            bool extraChanged{};
+            if constexpr (requires { c.scanner.DrawSettings(*c.ui, c.text, extraChanged); })
+                c.scanner.DrawSettings(*c.ui, c.text, extraChanged);
             const auto debugChanged = c.ui->checkbox(c.ui->user, StringView(Scanner::DebugLabel(c.text)), &c.debugSetting);
             if (overlay && c.ui->text_wrapped)
                 c.ui->text_wrapped(c.ui->user, StringView(Scanner::Summary(c.text, *overlay)));
-            if (!changed && !fontChanged && !debugChanged && !limitChanged && !portraitChanged) return;
+            if (!changed && !fontChanged && !debugChanged && !limitChanged && !portraitChanged && !extraChanged) return;
             c.range.store(c.rangeSetting);
             c.portraits.store(c.portraitSetting != 0);
             c.debug.store(c.debugSetting != 0);
@@ -636,6 +666,7 @@ struct Plugin {
                 c.nearest.store(c.nearestSetting != 0);
                 value["nearest"] = c.nearestSetting;
             }
+            if constexpr (requires { c.scanner.SaveSettings(value); }) c.scanner.SaveSettings(value);
             if (!c.config.Queue(std::move(value)))
                 Log(c, "Could not queue world HUD settings", CABBIRD_CORE_LOG_LEVEL_V1_WARNING);
         } catch (...) {}
@@ -670,6 +701,7 @@ struct Plugin {
             if constexpr (requires { Scanner::FontLabel(c->text); })
                 schema["properties"]["font_percent"] = NumberSchema(75, 220);
             if constexpr (Scanner::uniqueSpecies) schema["properties"]["nearest"] = ToggleSchema();
+            if constexpr (requires { Scanner::AddSchema(schema); }) Scanner::AddSchema(schema);
             const auto status = c->config.Bind(host, Scanner::pluginId, schema);
             if (!Succeeded(status)) return status;
             try {
@@ -689,6 +721,7 @@ struct Plugin {
                         if (Toggle(nearest)) c->nearestSetting = nearest;
                         c->nearest.store(c->nearestSetting != 0);
                     }
+                    if constexpr (requires { c->scanner.LoadSettings(*v); }) c->scanner.LoadSettings(*v);
                 }
             } catch (const Json::exception&) {}
             c->range.store(c->rangeSetting);
@@ -726,7 +759,8 @@ struct Plugin {
             spec.id = StringView(Scanner::pluginId);
             spec.title = StringView(title);
             spec.initial_width = 430;
-            spec.initial_height = Scanner::uniqueSpecies ? 282 : 193;
+            if constexpr (requires { Scanner::initialHeight; }) spec.initial_height = Scanner::initialHeight;
+            else spec.initial_height = Scanner::uniqueSpecies ? 282 : 193;
             spec.minimum_width = 220;
             spec.minimum_height = 100;
             spec.maximum_width = 1200;

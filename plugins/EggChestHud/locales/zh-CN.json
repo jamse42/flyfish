@@ -1,0 +1,26 @@
+{
+  "schemaVersion": 1,
+  "locale": "zh-CN",
+  "messages": {
+    "font.label": "标记字号（%）",
+    "window.title": "野外奇波蛋与每日宝箱",
+    "plugin.description": "标出当前地图已确认的野外奇波蛋和活跃的每日刷新宝箱、距离",
+    "range.label": "范围（米）",
+    "icons.label": "显示头像和蛋图标",
+    "debug.label": "记录扫描结果",
+    "settings.eggs": "显示野外奇波蛋",
+    "settings.chests": "显示每日宝箱",
+    "scan.visible": "蛋 {0} 枚 / 每日宝箱 {1} 个 / 范围内 {2} / 已标记 {3}",
+    "mark.live": "{0}m",
+    "mark.map": "约 {0}m",
+    "mark.chest": "{0} 约 {1}m",
+    "scan.empty": "当前地图未发现已确认的奇波蛋或每日宝箱",
+    "scan.unavailable": "本次未能完整核实当前地图的奇波蛋或每日宝箱",
+    "chest.plain": "宝箱",
+    "chest.wooden": "木宝箱",
+    "chest.silver": "银宝箱",
+    "chest.iron": "铁宝箱",
+    "chest.gold": "金宝箱",
+    "chest.enemies": "镇守宝箱"
+  }
+}
