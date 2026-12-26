@@ -165,15 +165,15 @@ gh run view <run-id> -R jamse42/flyfish --json status,conclusion,jobs
 
 ## 正式发布流程
 
-当前最新发布版本是 `v1.6.2`。后续发布版本号应大于当前最新版本，并使用 `v<major>.<minor>.<patch>` 标签；工作流通过标签名设置 `CABBIRD_RELEASE_VERSION`，不需要手改版本头或生成文件。
+当前最新发布版本是 `v1.6.2`。fork 发布版本号与上游最新 tag 保持同步（当前上游最新 tag 为 `v1.7.0`），且应大于 fork 当前最新版本，使用 `v<major>.<minor>.<patch>` 标签；工作流通过标签名设置 `CABBIRD_RELEASE_VERSION`，不需要手改版本头或生成文件。
 
 ```bash
 git status --short --branch
 git add <本次需要的明确文件>
 git diff --cached --check
 git commit -m "<type>(scope): <subject>"
-git tag v1.6.3
-git push origin main refs/tags/v1.6.3
+git tag v1.7.0
+git push origin main refs/tags/v1.7.0
 ```
 
 说明：
@@ -191,7 +191,7 @@ git push origin main refs/tags/v1.6.3
 
 ```bash
 gh run view <tag-run-id> -R jamse42/flyfish --json status,conclusion,jobs
-gh release view v1.6.3 -R jamse42/flyfish --json tagName,publishedAt,isDraft,isPrerelease,assets
+gh release view v1.7.0 -R jamse42/flyfish --json tagName,publishedAt,isDraft,isPrerelease,assets
 gh api repos/jamse42/flyfish/releases/latest --jq '{tag_name,published_at,assets:[.assets[]|{name,size,digest,browser_download_url}]}'
 ```
 
@@ -202,7 +202,7 @@ gh api repos/jamse42/flyfish/releases/latest --jq '{tag_name,published_at,assets
 3. `CabbirdLauncher.exe` 内包含 `jamse42/flyfish`，确认启动器更新检查已编入发布包；
 4. `releases/latest` 返回的 runtime 资产名、下载 URL 和 SHA-256 digest 符合启动器更新逻辑要求。
 
-补充：本 fork 的第一个 tag `v1.6.2` 发布时还没有历史 tag 可供对比，因此 git-cliff 列出了完整历史；从下一个 tag 开始会以 `v1.6.2` 为基准生成增量更新日志。
+补充：本 fork 的第一个 tag `v1.6.2` 发布时还没有历史 tag 可供对比，因此 git-cliff 列出了完整历史；从 `v1.7.0` 开始会以 `v1.6.2` 为基准生成增量更新日志。
 
 ## 维护检查清单
 
