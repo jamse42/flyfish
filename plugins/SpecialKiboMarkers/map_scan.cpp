@@ -32,6 +32,8 @@ struct MapScan::Impl {
     Clock::time_point nextBindAttempt{};
     std::atomic_bool packetFailed{};
     std::int32_t lastMap{}, mapId{};
+    std::int32_t autoScanMap{};
+    Clock::time_point autoScanAt{};
     std::uint64_t uuid{};
     DWORD gameThread{};
     std::uint16_t opcode{};
@@ -40,7 +42,7 @@ struct MapScan::Impl {
     CabbirdIl2CppGCHandleV1 network{}, worldMap{}, stateService{};
     CabbirdIl2CppClassV1* aliveClass{};
     const Method *worldCreated{}, *getWorld{}, *worldStarted{}, *getMap{}, *getScene{}, *scenePrepared{},
-        *getControl{}, *getEntity{}, *getNetwork{}, *getUuid{}, *getWorldMap{}, *getIds{}, *getDynamicIds{},
+        *getHeroControl{}, *getEntity{}, *getNetwork{}, *getUuid{}, *getWorldMap{}, *getIds{}, *getDynamicIds{},
         *getPosition{}, *fillMoveInfo{}, *markDirty{}, *getServiceProxy{}, *requestUpdate{},
         *toServerPosition{}, *factory{}, *positionX{}, *positionY{}, *positionZ{};
     std::uintptr_t sendAddress{};
@@ -214,7 +216,7 @@ struct MapScan::Impl {
         getMap = Resolve(r, "Lens.Gameplay.Modules.Azur", "AzurWorld", "get_CurWorldId", "System.Int32", false);
         getScene = Resolve(r, "Lens.Gameplay.Modules.Azur", "AzurWorld", "get_service", "Azur.Gameplay.World.Service.SceneService", true);
         scenePrepared = Resolve(r, "Azur.Gameplay.World.Service.Map", "MapService", "get_IsScenePrepared", "System.Boolean", false);
-        getControl = Resolve(r, "Lens.Gameplay.Modules.BigWorld", "EntityManager", "get_ControllingEntity", "Lens.Gameplay.Modules.BigWorld.EntityHandle", true);
+        getHeroControl = Resolve(r, "Lens.Gameplay.Modules.BigWorld", "EntityManager", "get_ControllingHeroEntity", "Lens.Gameplay.Modules.BigWorld.EntityHandle", true);
         getEntity = Resolve(r, "Lens.Gameplay.Modules.BigWorld", "EntityHandle", "get_entity", "Lens.Gameplay.Modules.BigWorld.Entity", false);
         getNetwork = Resolve(r, "Lens.Gameplay.Modules.BigWorld", "AliveEntity", "get_moveNetwork", "Lens.Gameplay.Modules.BigWorld.Service.MoveNetwork", false);
         getUuid = Resolve(r, "Lens.Gameplay.Modules.BigWorld.Service", "MoveNetwork", "get_UUID", "System.UInt64", false);
@@ -297,13 +299,15 @@ struct MapScan::Impl {
         if (Read<std::uint8_t>(positionAddress + packet.optionalHas) != 1 ||
             Read<std::int32_t>(positionAddress + packet.optionalValue) != coordinate) throw std::runtime_error("Nullable<Int32>");
     }
-    struct Scene { std::int32_t id{}; Object* map{}; Object* control{}; bool prepared{}; };
-    Object* Control(const Runtime& r) const {
+    struct Scene { std::int32_t id{}; Object* map{}; Object* control{}; bool prepared{}; Object* entity{}; };
+    Object* Control(const Runtime& r, Object** selectedEntity = nullptr) const {
         const auto& api = r.Functions();
-        auto* handle = Invoke(r, getControl);
+        // The generic controlling entity becomes a mount while riding. Resolve its rider instead.
+        auto* handle = Invoke(r, getHeroControl);
         if (!handle) return nullptr;
         auto* entity = Invoke(r, getEntity, handle);
         if (!entity || !api.il2cpp_class_is_assignable_from(aliveClass, api.il2cpp_object_get_class(entity))) return nullptr;
+        if (selectedEntity) *selectedEntity = entity;
         return Invoke(r, getNetwork, entity);
     }
     std::int32_t CurrentMap(const Runtime& r) const {
@@ -319,7 +323,9 @@ struct MapScan::Impl {
         auto* map = scene ? Field<Object*>(r, scene, "map", "Azur.Gameplay.World.Service.Map.MapService") : nullptr;
         const bool prepared = map && Value<bool>(r, Invoke(r, worldStarted, world)) &&
             Value<bool>(r, Invoke(r, scenePrepared, map));
-        return {id, map, Control(r), prepared};
+        Object* entity{};
+        auto* control = Control(r, &entity);
+        return {id, map, control, prepared, entity};
     }
     void AppendIds(const Runtime& r, Object* list) {
         // ServerMap.GetDynamicObjectsIdByType returns null for an empty type.
@@ -335,12 +341,20 @@ struct MapScan::Impl {
         if (!Succeeded(core->read_memory(core->user, reinterpret_cast<std::uintptr_t>(array) + packet.arrayHeader,
             {reinterpret_cast<std::uint8_t*>(ids.data() + begin), count * sizeof(std::int32_t)}))) throw std::runtime_error("List<Int32>._items");
     }
+    void LogEntity(const Runtime& r, Object* entity) const {
+        const auto& api = r.Functions();
+        const auto type = r.TypeName(api.il2cpp_class_get_type(api.il2cpp_object_get_class(entity)));
+        const std::array<std::string_view, 1> args{type};
+        core->log(core->user, CABBIRD_CORE_LOG_LEVEL_V1_INFO, StringView(text.Format(
+            "log.scan-entity", "Special Kibo scan entity: {0}", args)));
+    }
     void Begin(const Runtime& r, const Scene& scene) {
         mapId = lastMap = scene.id;
         scanning = collecting = true;
         const auto& api = r.Functions();
         network = api.il2cpp_gchandle_new(scene.control, false);
         uuid = Value<std::uint64_t>(r, Invoke(r, getUuid, scene.control));
+        LogEntity(r, scene.entity);
         worldMap = api.il2cpp_gchandle_new(Invoke(r, getWorldMap), false);
         auto* proxy = Invoke(r, getServiceProxy);
         auto* services = Field<Object*>(r, proxy, "m_ServiceData", "System.Collections.Generic.Dictionary<System.Type,IService>");
@@ -499,8 +513,10 @@ struct MapScan::Impl {
         sent = needsRestore = collecting = suspended = false;
         packetFailed.store(false);
         cleanupError.clear();
+        autoScanMap = 0;
     }
     void Tick(const Runtime& r, bool automatic, bool manual, bool markersReady) {
+        if (manual || !automatic || !markersReady) autoScanMap = 0;
         if (outcome.phase == ScanPhase::CleanupPending) return;
         if (!available) {
             if (manual) { outcome.phase = ScanPhase::Failed; LogFailure(initializationError); }
@@ -514,6 +530,7 @@ struct MapScan::Impl {
             if (scanning) End(r, ScanPhase::MapChanged, true);
             else if (manual) outcome = {ScanPhase::RequestFailed};
             lastMap = 0;
+            autoScanMap = 0;
             return;
         }
         if (scanning && currentMap != mapId) {
@@ -521,12 +538,13 @@ struct MapScan::Impl {
         }
         if (!scanning && !manual) {
             if (!automatic) { lastMap = currentMap; return; }
-            if (currentMap == lastMap || !markersReady) return;
+            if (currentMap == lastMap || !markersReady) { autoScanMap = 0; return; }
         }
         const auto scene = Ready(r, currentMap);
         // Temporary preparation/control gaps are not map visits. Keep a finished
         // map latched, and resume an unfinished route when control returns.
         if (!markersReady || !scene.prepared || !scene.control) {
+            autoScanMap = 0;
             if (scanning) {
                 if (!suspended) pausedAt = Clock::now();
                 suspended = true;
@@ -546,6 +564,7 @@ struct MapScan::Impl {
                 if (!replacement) throw std::runtime_error("MoveNetwork.UUID");
                 api.il2cpp_gchandle_free(network);
                 network = replacement; uuid = controlUuid;
+                LogEntity(r, scene.entity);
                 suspended = true;
             }
         }
@@ -554,6 +573,15 @@ struct MapScan::Impl {
             if (scanning && !collecting) Arm(r);
         }
         if (!scanning) {
+            if (!manual) {
+                const auto now = Clock::now();
+                if (autoScanMap != currentMap) {
+                    autoScanMap = currentMap;
+                    autoScanAt = now + std::chrono::seconds(1);
+                }
+                if (now < autoScanAt) return;
+            }
+            autoScanMap = 0;
             Begin(r, scene);
         }
         if (collecting) { Collect(r); return; }

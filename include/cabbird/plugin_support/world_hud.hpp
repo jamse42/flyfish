@@ -24,6 +24,8 @@ struct Mark {
     std::string caption;
     bool chest{};
     int type{};
+    std::int32_t spawner{};
+    bool captionNamed{};
 };
 
 struct Candidate { double square; Mark* mark; };
@@ -106,6 +108,8 @@ struct Display {
     bool partial{};
     std::size_t visibleEggs{};
     std::size_t eggs{}, dailyChests{};
+    bool advanced{};
+    std::size_t matched{};
 };
 
 struct Scan {
@@ -369,6 +373,8 @@ inline std::size_t DrawMarkers(const CabbirdUiServiceV1& ui, const CabbirdTextur
 
 template<class Scanner>
 struct Plugin {
+    static constexpr bool hasFilters = requires { &Scanner::DrawControls; };
+
     struct Context {
         explicit Context(const CabbirdHostApiV1* host) : text(host) {}
         sdk::Localizer text;
@@ -388,6 +394,8 @@ struct Plugin {
         MarkerLayout layout;
         std::atomic_bool portraits{true};
         int portraitSetting{1};
+        std::atomic_bool showNames{};
+        int namesSetting{};
         std::atomic<std::shared_ptr<const Display>> overlay;
         std::atomic<float> range{Scanner::defaultRange};
         std::atomic_bool debug{};
@@ -449,6 +457,7 @@ struct Plugin {
             // snapshot is already maintained by the host, so check it first.
             if (!valid) {
                 if (c.scene && now - c.lastPlayer < std::chrono::milliseconds(150)) return sdk::Ok();
+                if constexpr (hasFilters) c.scanner.ResetGuide();
                 ForgetScene(c);
                 if (c.icons.HasWork() || c.icons.NeedsCleanup()) c.icons.Stop(r);
                 c.retry = now + std::chrono::milliseconds(100);
@@ -468,6 +477,8 @@ struct Plugin {
             if (!scene.id) {
                 // Full-screen pages and instances have no world markers. The
                 // transition above already discarded the old frame.
+                if constexpr (hasFilters)
+                    if (scene.hidden != "other_page") c.scanner.ResetGuide();
                 c.retry = now + std::chrono::milliseconds(100);
                 if (debug) Report(c, "hidden reason=" + std::string(scene.hidden));
                 return sdk::Ok();
@@ -493,6 +504,8 @@ struct Plugin {
                     return Step(r, scene, c.scan, c.scanner, now);
                 }
             }();
+            if constexpr (hasFilters)
+                if (completed) c.scanner.PublishChoices(c.scan.ready, c.text);
             if constexpr (!Scanner::uniqueSpecies) {
                 if (completed && c.mapWarning != c.scan.mapError) {
                     c.mapWarning = c.scan.mapError;
@@ -506,6 +519,7 @@ struct Plugin {
                     auto display = std::make_shared<Display>();
                     if constexpr (!Scanner::uniqueSpecies)
                         display->partial = !scene.manager || !c.mapWarning.empty();
+                    if constexpr (hasFilters) c.scanner.Select({}, *display, scene.id, p);
                     c.overlay.store(std::move(display));
                 }
                 if (debug && completed) Report(c, Counts(c) + " displayed=0");
@@ -514,6 +528,7 @@ struct Plugin {
             auto* camera = Static(r, "UnityEngine.Camera", "get_main", "UnityEngine.Camera");
             if (!camera) { c.overlay.store({}); return sdk::Ok(); }
             const auto range = static_cast<double>(c.range.load());
+            const bool showNames = hasFilters && c.showNames.load();
             auto display = std::make_shared<Display>();
             display->records = c.scan.ready.size();
             if constexpr (!Scanner::uniqueSpecies) {
@@ -522,8 +537,9 @@ struct Plugin {
                     (mark.chest ? display->dailyChests : display->eggs) += 1;
             }
             auto& next = display->rows;
-            const auto& candidates = c.scan.selection.template Get<Scanner::uniqueSpecies>(c.scan.ready, p.position, range);
+            std::span<const Candidate> candidates = c.scan.selection.Get<Scanner::uniqueSpecies>(c.scan.ready, p.position, range);
             display->inRange = candidates.size();
+            if constexpr (hasFilters) candidates = c.scanner.Select(candidates, *display, scene.id, p);
             const auto visible = Scanner::uniqueSpecies && c.nearest.load() ?
                 std::min<std::size_t>(8, candidates.size()) : candidates.size();
             next.reserve(visible);
@@ -531,7 +547,7 @@ struct Plugin {
             std::string progress;
             Viewport viewport;
             bool check = visible > 3;
-            for (const auto& [square, mark] : std::span(candidates).first(visible)) {
+            for (const auto& [square, mark] : candidates.first(visible)) {
                 const auto view = viewport.Project(r, camera, mark->position, std::exchange(check, false));
                 if (!std::isfinite(view.x) || !std::isfinite(view.y) || !std::isfinite(view.z)) continue;
                 auto icon = portraits ? c.icons.Find(mark->icon, now) : HudIcon{};
@@ -540,9 +556,12 @@ struct Plugin {
                         icon = c.icons.Find("UI/Icon/MapNode/tex_icon_mapnode_kiboegg.png", now);
                 }
                 const auto metres = static_cast<int>(std::sqrt(square) + 0.5);
-                if (metres != mark->captionMetres) {
+                if (metres != mark->captionMetres || mark->captionNamed != showNames) {
                     mark->caption = Scanner::Caption(c.text, *mark, metres);
+                    if constexpr (hasFilters)
+                        if (showNames) mark->caption = c.scanner.NamedCaption(c.text, *mark);
                     mark->captionMetres = metres;
+                    mark->captionNamed = showNames;
                 }
                 next.push_back({view, mark->caption, Scanner::Color(*mark),
                     mark->special, !Scanner::uniqueSpecies && !mark->chest, mark->chest, icon, mark->id});
@@ -639,32 +658,47 @@ struct Plugin {
                 ~End() { c.windows->end(c.windows->user, c.window); }
             } end{c};
             if (!visible) return;
-            const auto changed = c.ui->slider_float(c.ui->user, StringView(Scanner::RangeLabel(c.text)), &c.rangeSetting,
-                50, Scanner::maxRange);
-            bool fontChanged{};
-            if constexpr (requires { Scanner::FontLabel(c.text); })
-                fontChanged = c.ui->slider_float(c.ui->user, StringView(Scanner::FontLabel(c.text)),
-                    &c.fontPercent, 75.f, 220.f) != 0;
-            bool limitChanged{};
-            if constexpr (Scanner::uniqueSpecies)
-                limitChanged = c.ui->checkbox(c.ui->user, StringView(Scanner::NearestLabel(c.text)), &c.nearestSetting) != 0;
-            const bool portraitChanged = c.textures && c.ui->checkbox(c.ui->user,
-                StringView(Scanner::IconLabel(c.text)), &c.portraitSetting);
+            bool changed{};
+            if constexpr (hasFilters) {
+                const bool canAdvance = overlay && overlay->advanced && overlay->matched > 1 && !overlay->rows.empty();
+                changed = c.scanner.DrawControls(*c.ui, c.text, c.textures != nullptr, c.rangeSetting, c.fontPercent,
+                    c.portraitSetting, c.namesSetting, c.debugSetting, canAdvance);
+            } else {
+                const auto rangeChanged = c.ui->slider_float(c.ui->user, StringView(Scanner::RangeLabel(c.text)), &c.rangeSetting,
+                    50, Scanner::maxRange);
+                bool fontChanged{};
+                if constexpr (requires { Scanner::FontLabel(c.text); })
+                    fontChanged = c.ui->slider_float(c.ui->user, StringView(Scanner::FontLabel(c.text)),
+                        &c.fontPercent, 75.f, 220.f) != 0;
+                bool limitChanged{};
+                if constexpr (Scanner::uniqueSpecies)
+                    limitChanged = c.ui->checkbox(c.ui->user, StringView(Scanner::NearestLabel(c.text)), &c.nearestSetting) != 0;
+                const bool portraitChanged = c.textures && c.ui->checkbox(c.ui->user,
+                    StringView(Scanner::IconLabel(c.text)), &c.portraitSetting);
+                const auto debugChanged = c.ui->checkbox(c.ui->user, StringView(Scanner::DebugLabel(c.text)), &c.debugSetting);
+                changed = rangeChanged || fontChanged || limitChanged || portraitChanged || debugChanged;
+            }
             bool extraChanged{};
             if constexpr (requires { c.scanner.DrawSettings(*c.ui, c.text, extraChanged); })
                 c.scanner.DrawSettings(*c.ui, c.text, extraChanged);
-            const auto debugChanged = c.ui->checkbox(c.ui->user, StringView(Scanner::DebugLabel(c.text)), &c.debugSetting);
+            changed = changed || extraChanged;
             if (overlay && c.ui->text_wrapped)
-                c.ui->text_wrapped(c.ui->user, StringView(Scanner::Summary(c.text, *overlay)));
-            if (!changed && !fontChanged && !debugChanged && !limitChanged && !portraitChanged && !extraChanged) return;
+                c.ui->text_wrapped(c.ui->user, StringView(c.scanner.Summary(c.text, *overlay)));
+            if (!changed) return;
             c.range.store(c.rangeSetting);
             c.portraits.store(c.portraitSetting != 0);
             c.debug.store(c.debugSetting != 0);
             Json value{{"range_m", c.rangeSetting}, {"debug", c.debugSetting}, {"portraits", c.portraitSetting}};
-            if constexpr (requires { Scanner::FontLabel(c.text); }) value["font_percent"] = c.fontPercent;
             if constexpr (Scanner::uniqueSpecies) {
                 c.nearest.store(c.nearestSetting != 0);
                 value["nearest"] = c.nearestSetting;
+            }
+            if constexpr (hasFilters) {
+                c.showNames.store(c.namesSetting != 0);
+                value["font_percent"] = c.fontPercent;
+                value["show_names"] = c.namesSetting;
+            } else if constexpr (requires { Scanner::FontLabel(c.text); }) {
+                value["font_percent"] = c.fontPercent;
             }
             if constexpr (requires { c.scanner.SaveSettings(value); }) c.scanner.SaveSettings(value);
             if (!c.config.Queue(std::move(value)))
@@ -698,10 +732,17 @@ struct Plugin {
                 return Status(CABBIRD_STATUS_V1_UNAVAILABLE);
             auto schema = ObjectSchema({{"range_m", NumberSchema(50, Scanner::maxRange)}, {"debug", ToggleSchema()}});
             schema["properties"]["portraits"] = ToggleSchema();
-            if constexpr (requires { Scanner::FontLabel(c->text); })
-                schema["properties"]["font_percent"] = NumberSchema(75, 220);
             if constexpr (Scanner::uniqueSpecies) schema["properties"]["nearest"] = ToggleSchema();
-            if constexpr (requires { Scanner::AddSchema(schema); }) Scanner::AddSchema(schema);
+            if constexpr (hasFilters) {
+                c->scanner.PrepareLabels(c->text);
+                schema["properties"]["font_percent"] = NumberSchema(75, 220);
+                schema["properties"]["show_names"] = ToggleSchema();
+                Scanner::ExtendSchema(schema);
+            } else {
+                if constexpr (requires { Scanner::FontLabel(c->text); })
+                    schema["properties"]["font_percent"] = NumberSchema(75, 220);
+                if constexpr (requires { Scanner::AddSchema(schema); }) Scanner::AddSchema(schema);
+            }
             const auto status = c->config.Bind(host, Scanner::pluginId, schema);
             if (!Succeeded(status)) return status;
             try {
@@ -710,7 +751,13 @@ struct Plugin {
                     const auto debug = v->value("debug", 0);
                     const auto portraits = v->value("portraits", 1);
                     if (Toggle(portraits)) c->portraitSetting = portraits;
-                    if constexpr (requires { Scanner::FontLabel(c->text); }) {
+                    if constexpr (hasFilters) {
+                        const float percent = v->value("font_percent", c->fontPercent);
+                        if (Range(percent, 75, 220)) c->fontPercent = percent;
+                        const auto names = v->value("show_names", 0);
+                        if (Toggle(names)) c->namesSetting = names;
+                        c->showNames.store(c->namesSetting != 0);
+                    } else if constexpr (requires { Scanner::FontLabel(c->text); }) {
                         const float percent = v->value("font_percent", c->fontPercent);
                         if (Range(percent, 75, 220)) c->fontPercent = percent;
                     }
@@ -760,7 +807,7 @@ struct Plugin {
             spec.title = StringView(title);
             spec.initial_width = 430;
             if constexpr (requires { Scanner::initialHeight; }) spec.initial_height = Scanner::initialHeight;
-            else spec.initial_height = Scanner::uniqueSpecies ? 282 : 193;
+            else spec.initial_height = Scanner::uniqueSpecies ? 282 : 224;
             spec.minimum_width = 220;
             spec.minimum_height = 100;
             spec.maximum_width = 1200;

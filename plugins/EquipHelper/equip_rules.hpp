@@ -11,6 +11,7 @@
 #include <filesystem>
 #include <fstream>
 #include <map>
+#include <set>
 #include <string>
 #include <unordered_map>
 #include <vector>
@@ -129,6 +130,16 @@ inline bool IsEssence(int id) { return id >= kEssenceFirst && id <= kEssenceLast
 inline bool IsParticle(int id) { return id >= kParticleFirst && id <= kParticleLast; }
 inline int InternalTarget(int target) { return target; }   // targets are stored as +N, which is the internal level
 
+// The delay multiplier for the nth consecutive transient auto-run failure: min(2^(n-1), 8), i.e.
+// 1, 2, 4, 8, 8, ... so each retry waits longer but the wait caps at 8x and never latches off.
+// n <= 1 (including 0 or a negative count) yields 1.
+inline int RetryBackoffFactor(int consecutiveFails) {
+    if (consecutiveFails <= 1) return 1;
+    int factor = 1;
+    for (int i = 1; i < consecutiveFails && factor < 8; ++i) factor *= 2;
+    return factor;
+}
+
 // One cost line is {resType, id, count}: resType 3 is a bag item (essence or material),
 // resType 10 is a currency (particle or uni).
 using CostItem = std::array<int, 3>;
@@ -140,11 +151,25 @@ struct AccessoryCost {
     std::vector<CostRow> ret;        // ret[k]: decompose return at internal level k; ret[0] is empty
 };
 
+// A quick-production recipe that makes one green accessory. productId is the products-table id,
+// accessory the produced accessoryId, material the one-shot cost the order consumes (type 3 items).
+struct CraftRecipe {
+    int productId{};
+    int accessory{};
+    CostRow material;
+};
+
+// The three materials the green recipes consume; kept named because their reserves are settings.
+constexpr int kMatCraftWhiteShard = 313001;   // shared by every recipe
+constexpr int kMatCraftType0Fiber = 353000;   // only the 200006..200010 recipes
+constexpr int kMatCraftType1Shard = 313013;   // only the 200011..200015 recipes
+
 // Loads and holds the offline cost asset. No game or SDK access; safe to unit test.
 class Costs final {
 public:
     bool Load(const std::filesystem::path& file) {
         map_.clear(); source_.clear(); error_.clear(); loaded_ = false;
+        craft_.clear(); craftError_.clear(); craftLoaded_ = false;
         std::ifstream input(file, std::ios::binary);
         if (!input) { error_ = "file could not be opened"; return false; }
         const auto document = nlohmann::json::parse(input, nullptr, false);
@@ -165,6 +190,10 @@ public:
             map_.emplace(id, std::move(info));
         }
         loaded_ = true;
+        // The craft section is optional: a missing or malformed one disables only the craft feature
+        // (0.2.0 enhance/piggy stay available). A recipe whose produced accessory is absent from the
+        // accessory map above is dropped, so a plan can always resolve its particle and enhance cost.
+        LoadCraft(document);
         return true;
     }
     bool Loaded() const { return loaded_; }
@@ -175,27 +204,97 @@ public:
         return found == map_.end() ? nullptr : &found->second;
     }
     const std::unordered_map<int, AccessoryCost>& All() const { return map_; }
+    bool CraftLoaded() const { return craftLoaded_; }
+    const std::string& CraftError() const { return craftError_; }
+    const std::map<int, CraftRecipe>& Craft() const { return craft_; }
+    const CraftRecipe* FindCraft(int productId) const {
+        const auto found = craft_.find(productId);
+        return found == craft_.end() ? nullptr : &found->second;
+    }
 
 private:
+    static bool ReadRow(const nlohmann::json& array, CostRow& out) {
+        if (!array.is_array()) return false;
+        for (const auto& item : array) {
+            if (!item.is_array() || item.size() != 3 || !item[0].is_number_integer() ||
+                !item[1].is_number_integer() || !item[2].is_number_integer()) return false;
+            out.push_back({item[0].get<int>(), item[1].get<int>(), item[2].get<int>()});
+        }
+        return true;
+    }
     static bool ReadRows(const nlohmann::json& entry, const char* field, std::vector<CostRow>& rows) {
         const auto found = entry.find(field);
         if (found == entry.end() || !found->is_array()) return false;
         for (const auto& row : *found) {
-            if (!row.is_array()) return false;
             CostRow parsed;
-            for (const auto& item : row) {
-                if (!item.is_array() || item.size() != 3 || !item[0].is_number_integer() ||
-                    !item[1].is_number_integer() || !item[2].is_number_integer()) return false;
-                parsed.push_back({item[0].get<int>(), item[1].get<int>(), item[2].get<int>()});
-            }
+            if (!ReadRow(row, parsed)) return false;
             rows.push_back(std::move(parsed));
         }
         return true;
     }
+    // Parses the optional "craft" section. Failures set craftError_ but never fail the whole load.
+    // every field is type-checked before use and any exception is contained here, so a bad craft
+    // section only disables make-green; the 0.2.0 enhance/piggy data (loaded above) stays usable.
+    void LoadCraft(const nlohmann::json& document) try {
+        const auto craft = document.find("craft");
+        if (craft == document.end() || !craft->is_object()) { craftError_ = "missing craft table"; return; }
+        for (const auto& [key, entry] : craft->items()) {
+            int productId{};
+            if (const auto parsed = std::from_chars(key.data(), key.data() + key.size(), productId);
+                parsed.ec != std::errc{} || parsed.ptr != key.data() + key.size()) { craftError_ = "bad product id"; craft_.clear(); return; }
+            if (!entry.is_object()) { craftError_ = "bad craft entry"; craft_.clear(); return; }
+            CraftRecipe recipe;
+            recipe.productId = productId;
+            // "a" must be present and an integer; value() would otherwise throw on a wrong type.
+            const auto accessory = entry.find("a");
+            if (accessory == entry.end() || !accessory->is_number_integer()) { craftError_ = "bad craft accessory id"; craft_.clear(); return; }
+            recipe.accessory = accessory->get<int>();
+            const auto material = entry.find("m");
+            if (material == entry.end() || !ReadRow(*material, recipe.material) || recipe.material.empty()) {
+                craftError_ = "bad craft material"; craft_.clear(); return;
+            }
+            // every material line must be a positive bag item (resType 3) and no id may repeat, so
+            // the Confirming-phase exact-deduction check (equip_native.hpp) stays meaningful.
+            std::vector<int> seen;
+            for (const auto& ci : recipe.material) {
+                if (ci[0] != 3 || ci[2] <= 0) { craftError_ = "bad craft material"; craft_.clear(); return; }
+                if (std::find(seen.begin(), seen.end(), ci[1]) != seen.end()) { craftError_ = "duplicate craft material"; craft_.clear(); return; }
+                seen.push_back(ci[1]);
+            }
+            // The particle and enhance cost of the produced accessory must be resolvable.
+            if (Find(recipe.accessory) == nullptr) { craftError_ = "craft accessory not in table"; craft_.clear(); return; }
+            craft_.emplace(productId, std::move(recipe));
+        }
+        if (craft_.empty()) { craftError_ = "craft table empty"; return; }
+        craftLoaded_ = true;
+    } catch (...) {
+        craftError_ = "craft table parse error"; craft_.clear(); craftLoaded_ = false;
+    }
     std::unordered_map<int, AccessoryCost> map_;
-    std::string source_, error_;
+    std::map<int, CraftRecipe> craft_;
+    std::string source_, error_, craftError_;
     bool loaded_{};
+    bool craftLoaded_{};
 };
+
+// Every material id (resType-3 non-essence bag item) whose live balance the plan builders read:
+// the ones rarity<=1 accessories spend to enhance, PLUS every loaded craft recipe's materials
+// (313001/353000/313013 live only in the craft section, so the enhance rows never mention them).
+// ReadBalances fills Balances::material for exactly these ids; an id it misses reads back as 0 and
+// would wrongly block every craft or enhance plan that needs it.
+inline std::set<int> BalanceMaterialIds(const Costs& costs) {
+    std::set<int> ids;
+    for (const auto& [id, info] : costs.All()) {
+        if (info.rarity > 1) continue;
+        for (const auto& row : info.cost)
+            for (const auto& ci : row)
+                if (ci[0] == 3 && !IsEssence(ci[1])) ids.insert(ci[1]);
+    }
+    for (const auto& [productId, recipe] : costs.Craft())
+        for (const auto& ci : recipe.material)
+            if (ci[0] == 3 && !IsEssence(ci[1])) ids.insert(ci[1]);
+    return ids;
+}
 
 // Which essences a target level may spend. +3 -> {1600031}; +5 -> {1600031, 1600032}.
 // 1600033/34/35 are never allowed.
@@ -233,6 +332,7 @@ struct Balances {
         const auto found = material.find(id);
         return found == material.end() ? 0 : found->second;
     }
+    bool operator==(const Balances&) const = default;
 };
 
 struct EnhanceSettings {
@@ -273,6 +373,7 @@ struct EnhancePlan {
     long long uniTotal{};
     std::map<int, long long> materialTotal;
     int itemCount{};    // distinct items that get at least one step
+    int candidateCount{}; // eligible items considered (for the watch eval summary)
     std::vector<EnhanceBlockInfo> blocked;
 };
 
@@ -283,9 +384,12 @@ inline long long EssenceReserveFor(const EnhanceSettings& s, int id) {
 }
 
 // Greedy enhance plan. Candidates are white and green (rarity 0-1) accessories, not locked or worn, below the
-// internal target, in the cost table, whose particle is selected. Half-done items first (higher
-// internal level), then by guid. Every step is checked against running balances (§0.5); when a
-// step cannot be afforded the item stops at its current level and the next item is tried.
+// internal target, in the cost table, whose particle is selected. Within one particle, half-done items
+// first (higher internal level), then by guid. Candidates are served particle by particle: each round
+// takes the next item of whichever still-pending particle currently has the highest simulated balance
+// (ties: the smaller particle id), so the particle the player holds most of is burned down first. Every
+// step is checked against running balances; when a step cannot be afforded the item stops at its
+// current level and the next item is tried. plan.steps come out in that selection order.
 inline EnhancePlan BuildEnhancePlan(const std::vector<Item>& items, const Balances& balances,
                                     const EnhanceSettings& s, const Costs& costs) {
     EnhancePlan plan;
@@ -311,8 +415,11 @@ inline EnhancePlan BuildEnhancePlan(const std::vector<Item>& items, const Balanc
         if (items[a].level != items[b].level) return items[a].level > items[b].level;
         return items[a].guid < items[b].guid;
     });
+    plan.candidateCount = static_cast<int>(candidates.size());
 
-    for (const auto index : candidates) {
+    // Plans one candidate's full affordable run (unchanged per-step logic), drawing down the running
+    // balances. Called once per item in the particle-priority order chosen below.
+    const auto planItem = [&](std::size_t index) {
         const auto& item = items[index];
         const auto* cost = costs.Find(item.config);
         int level = item.level;
@@ -355,6 +462,24 @@ inline EnhancePlan BuildEnhancePlan(const std::vector<Item>& items, const Balanc
         if (gotStep) ++plan.itemCount;
         if (level < internalTarget && reason != EnhanceBlock::None)
             plan.blocked.push_back({item.guid, item.config, reason, level});
+    };
+
+    // Group the sorted candidates by their stored particle (group order preserved), then repeatedly
+    // serve the next item of whichever still-pending particle has the highest running balance.
+    std::array<std::vector<std::size_t>, kParticleCount> byParticle;
+    for (const auto index : candidates) {
+        const auto* cost = costs.Find(items[index].config);
+        byParticle[static_cast<std::size_t>(cost->particle - kParticleFirst)].push_back(index);
+    }
+    std::array<std::size_t, kParticleCount> cursor{};
+    while (true) {
+        int pick = -1;
+        for (int i = 0; i < kParticleCount; ++i) {
+            if (cursor[static_cast<std::size_t>(i)] >= byParticle[static_cast<std::size_t>(i)].size()) continue;
+            if (pick < 0 || particle[static_cast<std::size_t>(i)] > particle[static_cast<std::size_t>(pick)]) pick = i;
+        }
+        if (pick < 0) break;   // every group exhausted; the loop advances one cursor each round
+        planItem(byParticle[static_cast<std::size_t>(pick)][cursor[static_cast<std::size_t>(pick)]++]);
     }
     return plan;
 }
@@ -424,6 +549,275 @@ inline PiggyPlan BuildPiggyPlan(const std::vector<Item>& items, int particleId,
         else plan.overflow.push_back(entry);
     }
     plan.resultBalance = running;
+    return plan;
+}
+
+// ---------------------------------------------------------------- Craft (make-green) plan model
+//
+// The overflow-guard crafts fresh level-0 green accessories so the following enhance pass can burn
+// element particles down before they overflow their cap. One piece raised 0 -> target spends the
+// particle's per-level cost summed over the steps that run (+3 -> 3 steps, +5 -> 5 steps), which is
+// identical across every green of the same particle. Crafting is purely to add pieces beyond what
+// the blank greens already in the bag can absorb.
+
+struct CraftSettings {
+    int maxCount{10};               // most pieces to craft in one run
+    long long shardReserve{};       // 313001 (kMatCraftWhiteShard) floor
+    long long fiberReserve{};       // 353000 (kMatCraftType0Fiber) floor
+    long long type1Reserve{};       // 313013 (kMatCraftType1Shard) floor
+    bool operator==(const CraftSettings&) const = default;
+};
+
+inline long long MaterialReserveFor(const CraftSettings& s, int id) {
+    if (id == kMatCraftWhiteShard) return s.shardReserve;
+    if (id == kMatCraftType0Fiber) return s.fiberReserve;
+    if (id == kMatCraftType1Shard) return s.type1Reserve;
+    return 0;
+}
+
+enum class CraftBlock : int {
+    None = 0,
+    NoSurplus,        // the particle is not above its floor, so nothing needs burning
+    NoRecipe,         // no green recipe stores this particle
+    AbsorbedByBlanks, // the blank greens already in the bag cover the surplus
+    MaxCount,         // the per-run craft cap is used up
+    Material,         // a material would drop below its reserve
+    Essence,          // essence to enhance the new pieces would drop below its reserve
+};
+
+struct CraftStep {
+    int productId{};
+    int accessory{};
+    int particle{};
+    bool operator==(const CraftStep&) const = default;
+};
+struct CraftBlockInfo {
+    int particle{};
+    CraftBlock reason{};
+    int wanted{};     // pieces the surplus asked for
+    int made{};       // pieces actually planned (0 when fully blocked)
+};
+struct CraftPlan {
+    std::vector<CraftStep> steps;                      // one entry per piece, in craft order
+    std::map<int, long long> materialTotal;            // material id -> total consumed
+    std::array<long long, kEssenceCount> essenceTotal{}; // essence to enhance the new pieces to target
+    std::vector<CraftBlockInfo> blocked;
+    int pieceCount{};                                  // == steps.size()
+};
+
+// Per-piece particle and essence a green of `accessory` spends raising level 0 -> internalTarget.
+struct CraftUnit {
+    long long particle{};
+    std::array<long long, kEssenceCount> essence{};
+    bool ok{};
+};
+inline CraftUnit CraftUnitCost(const Costs& costs, int accessory, int particleId, int internalTarget) {
+    CraftUnit unit;
+    const auto* ac = costs.Find(accessory);
+    if (!ac) return unit;
+    for (int lv = 0; lv < internalTarget && lv < static_cast<int>(ac->cost.size()); ++lv)
+        for (const auto& ci : ac->cost[static_cast<std::size_t>(lv)]) {
+            if (ci[0] == 10 && ci[1] == particleId) unit.particle += ci[2];
+            else if (ci[0] == 3 && IsEssence(ci[1])) unit.essence[static_cast<std::size_t>(ci[1] - kEssenceFirst)] += ci[2];
+        }
+    unit.ok = unit.particle > 0;
+    return unit;
+}
+
+// Builds the make-green plan. Candidates are the selected, green-usable particles (700..706); for
+// each, the surplus over its floor is reduced by what the blank level-0 greens already in the bag
+// will absorb, and the rest is rounded up into a per-particle piece demand. Allocation then runs one
+// unit at a time across all particles by simulated balance: each round serves the particle whose
+// simulated balance (current - already-reserved blank absorption - already-allocated * per-piece
+// particle) is highest (ties: smaller id), so the particle held most is burned down first. A unit is
+// either reserving the essence of one of that particle's blank greens (the following enhance pass
+// raises them, so their essence is charged first) or crafting one new piece; a particle reserves all
+// its blanks before it crafts, but the interleave across particles means a high-balance particle's new
+// pieces are served ahead of a lower-balance particle's blanks. Every new piece is checked against the
+// shared running state: the per-run cap, the material reserves and the essence needed to enhance the
+// new pieces (0.2.0 whitelist: +3 counts only 1600031, +5 adds 1600032); a particle stopped by a
+// budget records its reason and leaves the queue while the others go on. Recipes are chosen
+// deterministically: for a particle with several recipes, the one that can afford the most pieces now,
+// breaking ties by the smallest product id; when the chosen recipe's material later runs dry and more
+// than one particle is crafting, it switches to another affordable recipe rather than stopping.
+inline CraftPlan BuildCraftPlan(const std::vector<Item>& items, const Balances& balances,
+                                const EnhanceSettings& enh, const CraftSettings& craft, const Costs& costs) {
+    CraftPlan plan;
+    if (!costs.CraftLoaded()) return plan;
+    const int internalTarget = InternalTarget(enh.target);
+
+    // Group green recipes by the particle they store.
+    std::map<int, std::vector<const CraftRecipe*>> byParticle;
+    for (const auto& [pid, recipe] : costs.Craft()) {
+        const auto* ac = costs.Find(recipe.accessory);
+        if (!ac || ac->rarity != 1) continue;
+        if (ac->particle < kParticleFirst || ac->particle > kParticleLast) continue;
+        byParticle[ac->particle].push_back(&recipe);
+    }
+
+    // Running balances the plan draws down as it commits pieces.
+    auto essence = balances.essence;
+    std::map<int, long long> material;
+    const auto materialLeft = [&](int id) -> long long {
+        const auto found = material.find(id);
+        return found == material.end() ? balances.Material(id) : found->second;
+    };
+
+    // Per-particle working state. Phase 1 sets it up in id order; phase 3 then interleaves blank
+    // essence reservation and new-piece crafting across particles by simulated balance.
+    struct Blank {
+        long long particle{};                      // particle this blank green absorbs to the target
+        std::array<long long, kEssenceCount> essence{};   // essence the enhance pass will spend on it
+    };
+    struct ParticleState {
+        int particleId{};
+        std::vector<const CraftRecipe*> recipes;   // sorted by product id, smallest first
+        CraftUnit unit;
+        long long surplus{};
+        long long absorbed{};                      // particle the counted blanks absorb (capped at surplus)
+        long long processed{};                     // particle of blanks whose essence is already reserved
+        std::vector<Blank> blanks;                 // blanks (absorption order) whose essence to reserve
+        std::size_t blankCursor{};
+        int wanted{};
+        int made{};
+        const CraftRecipe* chosen{};
+        CraftBlock reason{CraftBlock::None};
+        bool active{};                             // may still craft a new piece
+    };
+    std::array<ParticleState, kParticleCount> state{};
+
+    // Phase 1 (id order): surplus, recipes and per-piece unit cost per selected particle. NoSurplus /
+    // NoRecipe are recorded here and the particle drops out.
+    for (int i = 0; i < kParticleCount; ++i) {
+        const int particleId = kParticleFirst + i;
+        if (!enh.particles[static_cast<std::size_t>(i)]) continue;        // not a selected particle
+        const long long surplus = balances.particle[static_cast<std::size_t>(i)] - enh.particleFloor[static_cast<std::size_t>(i)];
+        if (surplus <= 0) { plan.blocked.push_back({particleId, CraftBlock::NoSurplus, 0, 0}); continue; }
+        const auto recipes = byParticle.find(particleId);
+        if (recipes == byParticle.end() || recipes->second.empty()) { plan.blocked.push_back({particleId, CraftBlock::NoRecipe, 0, 0}); continue; }
+        // The per-piece cost is identical for every green of this particle; take it from any recipe.
+        const CraftUnit unit = CraftUnitCost(costs, recipes->second.front()->accessory, particleId, internalTarget);
+        if (!unit.ok) { plan.blocked.push_back({particleId, CraftBlock::NoRecipe, 0, 0}); continue; }
+        auto& ps = state[static_cast<std::size_t>(i)];
+        ps.particleId = particleId; ps.surplus = surplus; ps.unit = unit; ps.active = true;
+        ps.recipes = recipes->second;
+        std::stable_sort(ps.recipes.begin(), ps.recipes.end(),
+            [](const CraftRecipe* a, const CraftRecipe* b) { return a->productId < b->productId; });
+    }
+
+    // Phase 2 (id order; order no longer affects the result): collect each active particle's blank
+    // level-0 white/green accessories already in the bag. A blank absorbs its own table cost to the
+    // target when the following enhance pass raises it (0.2.0 enhances rarity 0-1), so it is counted
+    // before any new piece; the essence it will spend is reserved in phase 3, not here. The stop at the
+    // surplus keeps the remaining blanks' essence from wrongly starving other particles. Absorbing up to
+    // the surplus leaves nothing to craft (AbsorbedByBlanks) but the counted blanks still reserve essence.
+    for (int i = 0; i < kParticleCount; ++i) {
+        auto& ps = state[static_cast<std::size_t>(i)];
+        if (!ps.active) continue;
+        long long absorbed = 0;
+        for (const auto& item : items) {
+            if (!item.known || item.rarity < 0 || item.rarity > 1 || item.level != 0 || item.locked || item.equipped) continue;
+            const auto* ac = costs.Find(item.config);
+            if (!ac || ac->particle != ps.particleId) continue;
+            const CraftUnit own = CraftUnitCost(costs, item.config, ps.particleId, internalTarget);
+            if (!own.ok) continue;
+            absorbed += own.particle;
+            Blank blank; blank.particle = own.particle; blank.essence = own.essence;
+            ps.blanks.push_back(blank);
+            if (absorbed >= ps.surplus) break;
+        }
+        ps.absorbed = absorbed;
+        if (absorbed >= ps.surplus) { ps.active = false; plan.blocked.push_back({ps.particleId, CraftBlock::AbsorbedByBlanks, 0, 0}); continue; }
+        const long long need = ps.surplus - absorbed;
+        ps.wanted = static_cast<int>((need + ps.unit.particle - 1) / ps.unit.particle);   // round up
+    }
+
+    // Recipe re-choice (below) only engages when more than one particle is crafting new pieces, so a
+    // single selected particle plans exactly one recipe to its affordable limit (0.2.0 behaviour).
+    int craftingParticles = 0;
+    for (int i = 0; i < kParticleCount; ++i) if (state[static_cast<std::size_t>(i)].wanted > 0) ++craftingParticles;
+    const bool multiRecipe = craftingParticles > 1;
+
+    // Phase 3: interleave blank-essence reservation and new pieces one unit at a time. Each round serves
+    // the still-pending particle with the highest simulated balance (ties: smaller id). A particle with
+    // an unreserved blank reserves that blank's essence first; otherwise it crafts one new piece, which
+    // runs the per-run cap, the recipe material reserves and the essence reserve; the first binding
+    // budget stops that particle.
+    int totalMade = 0;
+    const auto affordsOne = [&](const CraftRecipe* recipe) {
+        for (const auto& ci : recipe->material)
+            if (materialLeft(ci[1]) - ci[2] < MaterialReserveFor(craft, ci[1])) return false;
+        return true;
+    };
+    // The recipe that affords the most pieces for the remaining budgeted demand now; ties go to the
+    // smallest product id (ps.recipes is already sorted). Returns null only when the particle has no
+    // recipe at all (NoRecipe); a returned recipe may still afford zero pieces.
+    const auto chooseRecipe = [&](const ParticleState& ps) -> const CraftRecipe* {
+        const int cap = std::min(ps.wanted - ps.made, craft.maxCount - totalMade);
+        const CraftRecipe* best = nullptr;
+        int bestAfford = -1;
+        for (const auto* recipe : ps.recipes) {
+            int afford = cap;
+            for (const auto& ci : recipe->material) {
+                if (ci[2] <= 0) continue;
+                const long long room = materialLeft(ci[1]) - MaterialReserveFor(craft, ci[1]);
+                afford = std::min<int>(afford, room <= 0 ? 0 : static_cast<int>(room / ci[2]));
+            }
+            if (afford > bestAfford) { bestAfford = afford; best = recipe; }
+        }
+        return best;
+    };
+    const auto tryPiece = [&](ParticleState& ps) {
+        if (totalMade >= craft.maxCount) { ps.reason = CraftBlock::MaxCount; ps.active = false; return; }
+        if (!ps.chosen) {
+            ps.chosen = chooseRecipe(ps);
+            if (!ps.chosen) { ps.reason = CraftBlock::NoRecipe; ps.active = false; return; }
+        } else if (multiRecipe && !affordsOne(ps.chosen)) {
+            // The locked recipe's material ran dry. If another recipe for this particle can still
+            // afford a piece, switch to it rather than stopping while a different material could craft.
+            if (const auto* alt = chooseRecipe(ps); alt && affordsOne(alt)) ps.chosen = alt;
+        }
+        if (!affordsOne(ps.chosen)) { ps.reason = CraftBlock::Material; ps.active = false; return; }
+        for (std::size_t e = 0; e < kEssenceCount; ++e) {
+            if (ps.unit.essence[e] <= 0) continue;
+            if (essence[e] - ps.unit.essence[e] < EssenceReserveFor(enh, kEssenceFirst + static_cast<int>(e))) { ps.reason = CraftBlock::Essence; ps.active = false; return; }
+        }
+        plan.steps.push_back({ps.chosen->productId, ps.chosen->accessory, ps.particleId});
+        for (const auto& ci : ps.chosen->material) { material[ci[1]] = materialLeft(ci[1]) - ci[2]; plan.materialTotal[ci[1]] += ci[2]; }
+        for (std::size_t e = 0; e < kEssenceCount; ++e) { essence[e] -= ps.unit.essence[e]; plan.essenceTotal[e] += ps.unit.essence[e]; }
+        ++ps.made; ++totalMade;
+        if (ps.made >= ps.wanted) ps.active = false;   // demand met, not a block
+    };
+    while (true) {
+        int pick = -1;
+        long long bestSim = 0;
+        for (int i = 0; i < kParticleCount; ++i) {
+            auto& ps = state[static_cast<std::size_t>(i)];
+            const bool pendingBlank = ps.blankCursor < ps.blanks.size();
+            const bool pendingPiece = ps.active && ps.made < ps.wanted;
+            if (!pendingBlank && !pendingPiece) continue;
+            const long long sim = balances.particle[static_cast<std::size_t>(i)] - ps.processed -
+                static_cast<long long>(ps.made) * ps.unit.particle;
+            if (pick < 0 || sim > bestSim) { pick = i; bestSim = sim; }
+        }
+        if (pick < 0) break;   // each round reserves a blank, commits a piece or drops a particle
+        auto& ps = state[static_cast<std::size_t>(pick)];
+        if (ps.blankCursor < ps.blanks.size()) {
+            const auto& blank = ps.blanks[ps.blankCursor++];
+            for (std::size_t e = 0; e < kEssenceCount; ++e) essence[e] -= blank.essence[e];
+            ps.processed += blank.particle;
+        } else {
+            tryPiece(ps);
+        }
+    }
+
+    // Phase 4: record the particles that wanted pieces but did not get them all.
+    for (int i = 0; i < kParticleCount; ++i) {
+        const auto& ps = state[static_cast<std::size_t>(i)];
+        if (ps.wanted > 0 && ps.made < ps.wanted && ps.reason != CraftBlock::None)
+            plan.blocked.push_back({ps.particleId, ps.reason, ps.wanted, ps.made});
+    }
+    plan.pieceCount = static_cast<int>(plan.steps.size());
     return plan;
 }
 
