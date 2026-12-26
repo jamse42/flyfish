@@ -8,7 +8,7 @@
 
 - 本 fork：`jamse42/flyfish`（`origin`）
 - 上游：`CabbirdAP/Cabbird`
-- 最近同步的上游基线：`3ec8d61`，即上游 `v1.6.1`
+- 最近同步的上游基线：`f99173c`，上游 main（2026-12-25）
 - 当前 fork 发布：`v1.6.2`，提交 `5ac1bc0`
 - Release 地址：<https://github.com/jamse42/flyfish/releases/tag/v1.6.2>
 - Tag 构建运行：<https://github.com/jamse42/flyfish/actions/runs/50813640035>
@@ -92,12 +92,14 @@
 
 ### 4. 新增 EggChestHud 内建插件
 
-- `plugins/EggChestHud/` 从上游 `plugins/EggHud/` 复制扩展，插件 ID `cabbird.egg-chest-hud`，当前版本 `1.0.0`。与 EggHud 可同时加载，但会重复标记奇波蛋，建议二选一。
+- `plugins/EggChestHud/` 从上游 `plugins/EggHud/` 复制扩展，
+插件 ID `cabbird.egg-chest-hud`，当前版本 `1.1.0`。与 EggHud 可同时加载，但会重复标记奇波蛋，建议二选一。
 - 功能：沿用 EggHud 的野外奇波蛋标记；新增每日刷新宝箱标记，只读取地图动态刷新列表 `GetObjectsIdByTypeFromRebornPos` 中的 `Chest`、`ChestWooden`、`ChestSilver`、`ChestIron`、`ChestGold`、`ChestEnemies`，排除 `PuzzleChestItem`。每条要求 `GetServerData` 记录 `active && !complete`，位置来自 `GetDynamicData` 的 `pos`（`bornPosition` 优先），不缓存完成状态。
-- 共享扩展：`include/cabbird/plugin_support/world_hud.hpp` 增加可选的 `Step`、配置控件和 `initialHeight` 钩子，以及 `Mark.chest/type`、`Projected.chest`、`Display.eggs/dailyChests` 和宝箱绘制；EggHud、CaptureBook 保持原路径。
+- 同步上游 EggHud 的高级筛选、显示蛋名称与最近目标指引：`egg_options.hpp`、`egg_guide.hpp` 从上游 EggHud 复制到本插件目录，合并上游时同步更新；高级筛选只作用于奇波蛋，宝箱始终显示；「只显示最近目标」在蛋和宝箱中一起选择最近目标；保留「显示野外奇波蛋」「显示每日宝箱」两个开关。
+- 共享扩展：`include/cabbird/plugin_support/world_hud.hpp` 保留上游的 `hasFilters` 机制（`DrawControls`、`Select`、`PublishChoices`、`NamedCaption`、`ResetGuide`、`ExtendSchema`、`PrepareLabels`、`LoadSettings`、`SaveSettings`），同时保留 fork 的 `Step`、`DrawSettings`、`initialHeight` 可选钩子，以及 `Mark.chest/type`、`Projected.chest`、`Display.eggs/dailyChests` 和宝箱绘制；EggHud、CaptureBook、EggChestHud 保持各自路径。
 - `cmake/CabbirdBuiltinPlugins.cmake` 在 EggHud 之后登记 `EggChestHud` target。
 - `docs/user-guide/built-in-plugins.md` 已增加表格行、配置文件行和功能说明。
-- 上游合并时保留本插件与共享头扩展；若上游修改 `world_hud.hpp`，按新接口适配并确认 EggHud、CaptureBook、EggChestHud 三个插件仍可编译。
+- 上游合并时保留本插件与共享头扩展；若上游修改 `world_hud.hpp`、`egg_options.hpp` 或 `egg_guide.hpp`，按新接口适配并确认 EggHud、CaptureBook、EggChestHud 三个插件仍可编译。
 
 ## 合并上游流程
 
@@ -123,14 +125,14 @@ git status --short
 | --- | --- |
 | `README.md` | 上游可能修改该文件，本 fork 已删除；解决 modify/delete 时保持删除：`git rm -f README.md`。不要恢复根 README。 |
 | `cmake/CabbirdBuiltinPlugins.cmake` | 保留 `AppearanceTools`、`DormOutfit` 与 `EggChestHud` 的 `cabbird_add_plugin(...)` 目标及其库/编译选项；合并上游对其他插件的新增或修改。 |
-| `plugins/EggChestHud/` | 保留新增插件；上游修改 `EggHud` 时不要用上游版本覆盖，按需把蛋扫描修复同步到本插件。 |
+| `plugins/EggChestHud/` | 保留新增插件；上游修改 `EggHud`、`egg_options.hpp` 或 `egg_guide.hpp` 时不要用上游版本覆盖，按需把蛋扫描修复与筛选/指引更新同步到本插件。 |
 | `cmake/RemoveRetiredPluginPackages.cmake` | 保留 `SpecialDormOutfit SpecialOutfit` 清理项，但不要把 `DormOutfit`、`AppearanceTools` 加回；上游新增的其他退役包清理项按需保留。 |
 | `src/plugin/plugin_load_policy.cpp` | 保持 `cabbird.dorm-outfit`、`cabbird.appearance-tools` 不被拒绝，`cabbird.special-dorm-outfit` 无最低版本限制；保留上游对 CombatTools / DamageReplay 等非外观插件的限制。若上游重构了该文件，按行为意图重写，不要照抄旧行。 |
 | `plugins/SpecialDormOutfit/plugin.cpp` | 保持 `kOwnershipLock=false`、`Allowed` 的 `!kOwnershipLock || ...` 逻辑和 `kEquippedCostumeOnly=true`；若上游改动了 ownership API，按新的 ownership_support 接口适配并保留开关语义。 |
 | `plugins/SpecialDormOutfit/manifest.json`、`plugin.cpp` descriptor、`NOTICE`、`README.md` | 修改插件内容时版本保持一致；当前已发布版本为 `1.2.2`。同步更新 README、locales，并运行 i18n / profile 检查。 |
 | `plugins/SpecialDormOutfit/locales/zh-CN.json`、`zh-TW.json` | 保持疑难排解文案不含拥有门槛；禁止中文句号 `。`；不要留下与英文回退不一致的占位符。 |
 | `plugins/AppearanceTools/` | 保留恢复后的全部文件和 `profile/compatibility.profile.json`；上游 SDK/ABI 变化导致编译失败时修复兼容性，不要直接删除插件。 |
-| `include/cabbird/plugin_support/world_hud.hpp` | 保留 `EggChestHud` 使用的可选钩子（`Step`、`DrawSettings`、`AddSchema`/`LoadSettings`/`SaveSettings`、`initialHeight`）和宝箱字段/绘制；合并后确认 EggHud、CaptureBook、EggChestHud 三个插件都能编译。 |
+| `include/cabbird/plugin_support/world_hud.hpp` | 同时保留上游 `hasFilters` 机制（`DrawControls`、`Select`、`PublishChoices`、`NamedCaption`、`ResetGuide`、`ExtendSchema`、`PrepareLabels`、`LoadSettings`、`SaveSettings`）和 fork 的 `Step`、`DrawSettings`、`initialHeight` 钩子，以及宝箱字段/绘制与蛋/宝箱计数；`DrawSettings` 在两个分支之后统一调用。合并后确认 EggHud、CaptureBook、EggChestHud 三个插件都能编译。 |
 | `include/cabbird/launcher/release_update.hpp` | 保持 `kReleaseRepository=jamse42/flyfish` 和 `kReleasePageUrl` 指向 fork；如果上游新增更新逻辑，确保查找、页面地址和资产 URL 校验仍指向 fork。 |
 | `docs/user-guide/built-in-plugins.md` | 保留 Appearance Tools 行/说明、SpecialDormOutfit 无拥有门槛描述和非外观旧插件限制；合并上游新增的文档段落。 |
 
