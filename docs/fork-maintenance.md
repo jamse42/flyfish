@@ -8,10 +8,9 @@
 
 - 本 fork：`jamse42/flyfish`（`origin`）
 - 上游：`CabbirdAP/Cabbird`
-- 最近同步的上游基线：`f99173c`，上游 main（2026-12-25）
-- 当前 fork 发布：`v1.7.0`，提交 `34eb44a`
-- Release 地址：<https://github.com/jamse42/flyfish/releases/tag/v1.7.0>
-- Tag 构建运行：<https://github.com/jamse42/flyfish/actions/runs/51907308068>
+- 最近同步的上游基线：`9b4eb82`，上游 main / tag `v1.8.0`（2026-12-29）
+- 当前 fork 发布：更新中，目标 `v1.8.0`（合并提交 `6086ba5`）
+- Release 地址：<https://github.com/jamse42/flyfish/releases/tag/v1.8.0>
 - 根目录 `README.md` 在本 fork 中有意删除，因为仓库不面向外部展示；合并上游时保持删除，不要恢复。
 
 ## Fork 专属改动清单
@@ -45,6 +44,7 @@
     - 界面不显示“未购买 / 等待同步 / 请进入宿舍”拦截；
     - `ReadSelected` 中的原皮判断被跳过，宿舍外观可直接套用；
     - `ownership_support.hpp` 及 `Register/Bind/Cleanup` 调用暂保留，以减少 diff；后续如要清理死代码，应单独提交并验证。
+- 上游 `d9fd040` 加入了源千代商城和服分层显示：`split_opacity.hpp`、`LookSettings` 的 `garmentVisible` / `bowVisible` 与新增 locale key（`option.garment_visible`、`option.bow_visible`），旧 `kimono` 设置自动迁移为两个新开关。本 fork 合并时原样保留上游实现，未触及 `kOwnershipLock` / `kEquippedCostumeOnly`。
 - 版本已同步到 `1.2.2`：`manifest.json`、`plugin.cpp` 的 DLL descriptor、`NOTICE`、`README.md` 必须一致。
 - `locales/zh-CN.json`、`locales/zh-TW.json` 的 `troubleshooting.help` 已去掉持有和原皮门槛说明。
   - `outfit.requires-owned`、`outfit.awaiting-owned`、`outfit.open-dorm` 仍保留，因为静态分支里的代码仍引用这些 key；若删除对应代码分支，再同步删除 key 并运行 i18n 检查。
@@ -99,6 +99,7 @@
 - 共享扩展：`include/cabbird/plugin_support/world_hud.hpp` 保留上游的 `hasFilters` 机制（`DrawControls`、`Select`、`PublishChoices`、`NamedCaption`、`ResetGuide`、`ExtendSchema`、`PrepareLabels`、`LoadSettings`、`SaveSettings`），同时保留 fork 的 `Step`、`DrawSettings`、`initialHeight` 可选钩子，以及 `Mark.chest/type`、`Projected.chest`、`Display.eggs/dailyChests` 和宝箱绘制；EggHud、CaptureBook、EggChestHud 保持各自路径。
 - `cmake/CabbirdBuiltinPlugins.cmake` 在 EggHud 之后登记 `EggChestHud` target。
 - `docs/user-guide/built-in-plugins.md` 已增加表格行、配置文件行和功能说明。
+- 上游 `v1.8.0` 新增的内建插件（`AutoGift`、`ButterflyBatExtermination`）以及 `EquipHelper`、`KiboSkillAuto`、`SpecialDormOutfit`、`SpecialKiboMarkers` 等插件的更新已随合并引入；`cmake/CabbirdBuiltinPlugins.cmake` 中新增 `cabbird_route_common` 静态库并被 `RouteCapture` / `WorkKibo` / `BossKibo` / `KiboSkillAuto` 链接，合并时保持不动。
 - 上游合并时保留本插件与共享头扩展；若上游修改 `world_hud.hpp`、`egg_options.hpp` 或 `egg_guide.hpp`，按新接口适配并确认 EggHud、CaptureBook、EggChestHud 三个插件仍可编译。
 
 ## 合并上游流程
@@ -130,6 +131,7 @@ git status --short
 | `src/plugin/plugin_load_policy.cpp` | 保持 `cabbird.dorm-outfit`、`cabbird.appearance-tools` 不被拒绝，`cabbird.special-dorm-outfit` 无最低版本限制；保留上游对 CombatTools / DamageReplay 等非外观插件的限制。若上游重构了该文件，按行为意图重写，不要照抄旧行。 |
 | `plugins/SpecialDormOutfit/plugin.cpp` | 保持 `kOwnershipLock=false`、`Allowed` 的 `!kOwnershipLock || ...` 逻辑和 `kEquippedCostumeOnly=true`；若上游改动了 ownership API，按新的 ownership_support 接口适配并保留开关语义。 |
 | `plugins/SpecialDormOutfit/manifest.json`、`plugin.cpp` descriptor、`NOTICE`、`README.md` | 修改插件内容时版本保持一致；当前已发布版本为 `1.2.2`。同步更新 README、locales，并运行 i18n / profile 检查。 |
+| `plugins/SpecialDormOutfit/split_opacity.hpp` | 上游商城和服分层实现；合并时保留，不在其中加入拥有或穿戴门槛。 |
 | `plugins/SpecialDormOutfit/locales/zh-CN.json`、`zh-TW.json` | 保持疑难排解文案不含拥有门槛；禁止中文句号 `。`；不要留下与英文回退不一致的占位符。 |
 | `plugins/AppearanceTools/` | 保留恢复后的全部文件和 `profile/compatibility.profile.json`；上游 SDK/ABI 变化导致编译失败时修复兼容性，不要直接删除插件。 |
 | `include/cabbird/plugin_support/world_hud.hpp` | 同时保留上游 `hasFilters` 机制（`DrawControls`、`Select`、`PublishChoices`、`NamedCaption`、`ResetGuide`、`ExtendSchema`、`PrepareLabels`、`LoadSettings`、`SaveSettings`）和 fork 的 `Step`、`DrawSettings`、`initialHeight` 钩子，以及宝箱字段/绘制与蛋/宝箱计数；`DrawSettings` 在两个分支之后统一调用。合并后确认 EggHud、CaptureBook、EggChestHud 三个插件都能编译。 |
@@ -165,15 +167,15 @@ gh run view <run-id> -R jamse42/flyfish --json status,conclusion,jobs
 
 ## 正式发布流程
 
-当前最新发布版本是 `v1.7.0`。fork 发布版本号与上游最新 tag 保持同步（当前上游最新 tag 为 `v1.7.0`），且应大于 fork 当前最新版本，使用 `v<major>.<minor>.<patch>` 标签；工作流通过标签名设置 `CABBIRD_RELEASE_VERSION`，不需要手改版本头或生成文件。
+当前最新发布版本是 `v1.8.0`。fork 发布版本号与上游最新 tag 保持同步（当前上游最新 tag 为 `v1.8.0`），且应大于 fork 当前最新版本，使用 `v<major>.<minor>.<patch>` 标签；工作流通过标签名设置 `CABBIRD_RELEASE_VERSION`，不需要手改版本头或生成文件。
 
 ```bash
 git status --short --branch
 git add <本次需要的明确文件>
 git diff --cached --check
 git commit -m "<type>(scope): <subject>"
-git tag v1.7.0
-git push origin main refs/tags/v1.7.0
+git tag v1.8.0
+git push origin main refs/tags/v1.8.0
 ```
 
 说明：
@@ -191,7 +193,7 @@ git push origin main refs/tags/v1.7.0
 
 ```bash
 gh run view <tag-run-id> -R jamse42/flyfish --json status,conclusion,jobs
-gh release view v1.7.0 -R jamse42/flyfish --json tagName,publishedAt,isDraft,isPrerelease,assets
+gh release view v1.8.0 -R jamse42/flyfish --json tagName,publishedAt,isDraft,isPrerelease,assets
 gh api repos/jamse42/flyfish/releases/latest --jq '{tag_name,published_at,assets:[.assets[]|{name,size,digest,browser_download_url}]}'
 ```
 
@@ -202,7 +204,7 @@ gh api repos/jamse42/flyfish/releases/latest --jq '{tag_name,published_at,assets
 3. `CabbirdLauncher.exe` 内包含 `jamse42/flyfish`，确认启动器更新检查已编入发布包；
 4. `releases/latest` 返回的 runtime 资产名、下载 URL 和 SHA-256 digest 符合启动器更新逻辑要求。
 
-补充：本 fork 的第一个 tag `v1.6.2` 发布时还没有历史 tag 可供对比，因此 git-cliff 列出了完整历史；从 `v1.7.0` 开始会以 `v1.6.2` 为基准生成增量更新日志。
+补充：本 fork 的第一个 tag `v1.6.2` 发布时还没有历史 tag 可供对比，因此 git-cliff 列出了完整历史；`v1.7.0` 以 `v1.6.2` 为基准、`v1.8.0` 以 `v1.7.0` 为基准生成增量更新日志。
 
 ## 维护检查清单
 
