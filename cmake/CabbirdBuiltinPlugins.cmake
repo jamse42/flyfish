@@ -5,17 +5,30 @@ include("${CMAKE_CURRENT_LIST_DIR}/RemoveRetiredPluginPackages.cmake")
 unset(CABBIRD_PLUGIN_ROOT)
 
 if(CABBIRD_BUILD_BUILTIN_PLUGINS)
+# Shared Azur IL2CPP helpers (metadata access + movement). One support target
+# keeps these runtime-verified sources out of each consuming plugin's source list.
+add_library(cabbird_route_common STATIC
+    plugins/RouteCapture/common/src/managed.cpp
+    plugins/RouteCapture/common/src/teleport.cpp)
+target_link_libraries(cabbird_route_common PUBLIC Cabbird::sdk)
+target_include_directories(cabbird_route_common PUBLIC
+    "${CMAKE_CURRENT_SOURCE_DIR}/plugins/RouteCapture/common/include")
+target_compile_options(cabbird_route_common PRIVATE /utf-8)
+if(MSVC)
+    # Same manual-mapping constraint as the plugin targets that link it.
+    target_compile_options(cabbird_route_common PRIVATE
+        $<$<COMPILE_LANGUAGE:CXX>:/Zc:threadSafeInit->)
+endif()
+
 cabbird_add_plugin(RouteCapture
     SOURCES plugins/RouteCapture/plugin.cpp
         plugins/RouteCapture/common/src/kibo_points.cpp
-        plugins/RouteCapture/common/src/managed.cpp
-        plugins/RouteCapture/common/src/teleport.cpp
     MANIFEST plugins/RouteCapture/manifest.json
     PACKAGE_NAME RouteCapture)
 target_include_directories(RouteCapture PRIVATE
     "${CMAKE_CURRENT_SOURCE_DIR}/plugins/RouteCapture/common/include"
     "${CMAKE_CURRENT_BINARY_DIR}/generated/RouteCapture")
-target_link_libraries(RouteCapture PRIVATE nlohmann_json::nlohmann_json advapi32)
+target_link_libraries(RouteCapture PRIVATE nlohmann_json::nlohmann_json advapi32 cabbird_route_common)
 target_compile_options(RouteCapture PRIVATE /utf-8)
 
 # Embed the same catalog data shipped in the package. A clone builds without
@@ -35,8 +48,6 @@ target_sources(RouteCapture PRIVATE "${route_header}")
 cabbird_add_plugin(WorkKibo
     SOURCES plugins/WorkKibo/plugin.cpp
         plugins/RouteCapture/common/src/kibo_points.cpp
-        plugins/RouteCapture/common/src/managed.cpp
-        plugins/RouteCapture/common/src/teleport.cpp
     MANIFEST plugins/WorkKibo/manifest.json
     PACKAGE_NAME WorkKibo)
 target_include_directories(WorkKibo PRIVATE
@@ -44,7 +55,7 @@ target_include_directories(WorkKibo PRIVATE
     "${CMAKE_CURRENT_SOURCE_DIR}/plugins/RouteCapture/common/include"
     "${CMAKE_CURRENT_BINARY_DIR}/generated/RouteCapture"
     "${CMAKE_CURRENT_BINARY_DIR}/generated/WorkKibo")
-target_link_libraries(WorkKibo PRIVATE nlohmann_json::nlohmann_json advapi32)
+target_link_libraries(WorkKibo PRIVATE nlohmann_json::nlohmann_json advapi32 cabbird_route_common)
 target_compile_options(WorkKibo PRIVATE /utf-8)
 set(work_directory "${CMAKE_CURRENT_SOURCE_DIR}/plugins/WorkKibo/assets/data")
 file(GLOB work_assets CONFIGURE_DEPENDS "${work_directory}/*.tsv")
@@ -63,15 +74,13 @@ add_dependencies(WorkKibo RouteCapture)
 cabbird_add_plugin(BossKibo
     SOURCES plugins/BossKibo/plugin.cpp
         plugins/RouteCapture/common/src/kibo_points.cpp
-        plugins/RouteCapture/common/src/managed.cpp
-        plugins/RouteCapture/common/src/teleport.cpp
     MANIFEST plugins/BossKibo/manifest.json
     PACKAGE_NAME BossKibo)
 target_include_directories(BossKibo PRIVATE
     "${CMAKE_CURRENT_SOURCE_DIR}/plugins/RouteCapture"
     "${CMAKE_CURRENT_SOURCE_DIR}/plugins/RouteCapture/common/include"
     "${CMAKE_CURRENT_BINARY_DIR}/generated/RouteCapture")
-target_link_libraries(BossKibo PRIVATE nlohmann_json::nlohmann_json advapi32)
+target_link_libraries(BossKibo PRIVATE nlohmann_json::nlohmann_json advapi32 cabbird_route_common)
 target_compile_options(BossKibo PRIVATE /utf-8)
 add_dependencies(BossKibo RouteCapture)
 
@@ -140,6 +149,12 @@ cabbird_add_plugin(AutoShop
     MANIFEST plugins/AutoShop/manifest.json
     PACKAGE_NAME AutoShop)
 target_link_libraries(AutoShop PRIVATE nlohmann_json::nlohmann_json)
+
+cabbird_add_plugin(AutoGift
+    SOURCES plugins/AutoGift/plugin.cpp
+    MANIFEST plugins/AutoGift/manifest.json
+    PACKAGE_NAME AutoGift)
+target_link_libraries(AutoGift PRIVATE nlohmann_json::nlohmann_json)
 
 cabbird_add_plugin(EasyRotation
     SOURCES plugins/EasyRotation/plugin.cpp
@@ -307,6 +322,11 @@ cabbird_add_plugin(SpecialKiboMarkers
     MANIFEST plugins/SpecialKiboMarkers/manifest.json
     PACKAGE_NAME SpecialKiboMarkers)
 target_link_libraries(SpecialKiboMarkers PRIVATE nlohmann_json::nlohmann_json)
+target_sources(SpecialKiboMarkers PRIVATE
+    "${CMAKE_CURRENT_SOURCE_DIR}/plugins/RouteCapture/common/src/managed.cpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/plugins/RouteCapture/common/src/teleport.cpp")
+target_include_directories(SpecialKiboMarkers PRIVATE
+    "${CMAKE_CURRENT_SOURCE_DIR}/plugins/RouteCapture/common/include")
 
 cabbird_add_plugin(SpecialKiboDaily
     SOURCES plugins/SpecialKiboDaily/plugin.cpp
@@ -500,6 +520,7 @@ target_include_directories(KiboSkillAuto PRIVATE
     "${CMAKE_CURRENT_SOURCE_DIR}/plugins/KiboSkillAuto"
     "${CMAKE_CURRENT_BINARY_DIR}/generated/KiboSkillAuto")
 target_sources(KiboSkillAuto PRIVATE "${kibo_skill_auto_header}")
+target_link_libraries(KiboSkillAuto PRIVATE cabbird_route_common)
 target_compile_options(KiboSkillAuto PRIVATE /utf-8)
 
 cabbird_add_plugin(ObjectInspector
@@ -520,6 +541,14 @@ cabbird_add_plugin(GlobalExtermination
 target_link_libraries(GlobalExtermination PRIVATE nlohmann_json::nlohmann_json)
 target_compile_definitions(GlobalExtermination PRIVATE WIN32_LEAN_AND_MEAN NOMINMAX)
 target_compile_options(GlobalExtermination PRIVATE /utf-8)
+
+cabbird_add_plugin(ButterflyBatExtermination
+    SOURCES plugins/ButterflyBatExtermination/plugin.cpp
+    MANIFEST plugins/ButterflyBatExtermination/manifest.json
+    PACKAGE_NAME ButterflyBatExtermination)
+target_link_libraries(ButterflyBatExtermination PRIVATE nlohmann_json::nlohmann_json)
+target_compile_definitions(ButterflyBatExtermination PRIVATE WIN32_LEAN_AND_MEAN NOMINMAX)
+target_compile_options(ButterflyBatExtermination PRIVATE /utf-8)
 
 if(MSVC AND CABBIRD_ENABLE_PLUGIN_PCH)
     # Shared precompiled header for in-tree builtin plugins (omitting <windows.h>

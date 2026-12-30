@@ -99,6 +99,7 @@ struct Settings {
     int scanBatch{4};           // creatures read per frame while scanning
     int captureLimit{0};        // stop after this many captures in one run, 0 = no limit
     int releaseCaught{0};       // release this run's ordinary captures with the game's own request
+    int releaseKeepRank{7};     // releasing: lowest aptitude to keep (7 = S, 8 = SS, 9 = SSS)
     int craftQuick{1};          // card crafting uses the game's quick production
     std::uint32_t craftItem{0}; // card to craft, 0 = the card in use
     int dualMap{kBossKibo ? 1 : 0};  // stops: rounds alternate between the two large maps
@@ -115,6 +116,9 @@ struct Settings {
     std::vector<int> workPicks; // ticked work kibo, WorkPick(job, species)
     int workMinScore{65};       // a capture below this work score misses the mark
     int workRelease{0};         // release the captures that miss it (off: they are only listed)
+    int workKeepRank{7};        // below-mark work captures: aptitude floor to keep (7 = S, 8 = SS, 9 = SSS)
+    int workKeepSpecial{1};     // keep special individuals among them
+    int workKeepRare{1};        // keep rare species among them
     int mapTimeout{90};         // a change of map not finished after this many seconds stops capturing
     // The BossKibo plugin only.
     int bossRounds{5};          // passes over every planned boss before stopping
@@ -240,6 +244,7 @@ void VisitSettings(Self& settings, Visitor&& field) {
     field("scanBatch", settings.scanBatch);
     field("captureLimit", settings.captureLimit);
     field("releaseCaught", settings.releaseCaught);
+    field("releaseKeepRank", settings.releaseKeepRank);
     field("craftQuick", settings.craftQuick);
     field("craftItem", settings.craftItem);
     field("dualMap", settings.dualMap);
@@ -258,6 +263,9 @@ void VisitSettings(Self& settings, Visitor&& field) {
         field("workWorld", settings.workWorld);
         field("workMinScore", settings.workMinScore);
         field("workRelease", settings.workRelease);
+        field("workKeepRank", settings.workKeepRank);
+        field("workKeepSpecial", settings.workKeepSpecial);
+        field("workKeepRare", settings.workKeepRare);
     }
     if constexpr (kBossKibo) {
         field("bossRounds", settings.bossRounds);
