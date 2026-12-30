@@ -9,7 +9,7 @@
 - 本 fork：`jamse42/flyfish`（`origin`）
 - 上游：`CabbirdAP/Cabbird`
 - 最近同步的上游基线：`9b4eb82`，上游 main / tag `v1.8.0`（2026-12-29）
-- 当前 fork 发布：更新中，目标 `v1.8.0`（合并提交 `6086ba5`）
+- 当前 fork 发布：`v1.8.0`，提交 `2f29974`（合并提交 `6086ba5`）
 - Release 地址：<https://github.com/jamse42/flyfish/releases/tag/v1.8.0>
 - 根目录 `README.md` 在本 fork 中有意删除，因为仓库不面向外部展示；合并上游时保持删除，不要恢复。
 
@@ -167,7 +167,7 @@ gh run view <run-id> -R jamse42/flyfish --json status,conclusion,jobs
 
 ## 正式发布流程
 
-当前最新发布版本是 `v1.8.0`。fork 发布版本号与上游最新 tag 保持同步（当前上游最新 tag 为 `v1.8.0`），且应大于 fork 当前最新版本，使用 `v<major>.<minor>.<patch>` 标签；工作流通过标签名设置 `CABBIRD_RELEASE_VERSION`，不需要手改版本头或生成文件。
+当前最新发布版本是 `v1.8.0`，提交 `2f29974`。fork 发布版本号与上游最新 tag 保持同步（当前上游最新 tag 为 `v1.8.0`），且应大于 fork 当前最新版本，使用 `v<major>.<minor>.<patch>` 标签；工作流通过标签名设置 `CABBIRD_RELEASE_VERSION`，不需要手改版本头或生成文件。
 
 ```bash
 git status --short --branch
